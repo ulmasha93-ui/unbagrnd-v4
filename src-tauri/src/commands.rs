@@ -79,6 +79,17 @@ impl BatchCancelState {
     }
 }
 
+/// Cached cutout of one sample photo for the Batch tab's live preview, so the
+/// user can tweak background, shadow, size and brightness interactively before
+/// running the whole batch.
+pub struct BatchPreviewState(pub Mutex<Option<RgbaImage>>);
+
+impl BatchPreviewState {
+    pub fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
 fn last_session(app: &AppHandle) -> Result<ResultSession, String> {
     let state = app.state::<LastResultState>();
     let guard = state
@@ -394,6 +405,70 @@ fn resolve_edit(
 /// data URL, for the "edit background" panel's live preview. `None` for
 /// `background_hex`/`gradient` means a transparent canvas (checkerboard);
 /// `None` for `shadow` means no shadow, and for `frame` the image as is.
+/// Runs background removal on a single sample photo and caches its cutout in
+/// [`BatchPreviewState`] for live previewing of batch options.
+#[tauri::command]
+pub async fn prepare_batch_preview(
+    app: AppHandle,
+    input_path: String,
+    model_key: Option<String>,
+) -> Result<String, String> {
+    let spec = resolve_model(&app, model_key.as_deref())?;
+    let model_path = ensure_model(&app, spec).await?;
+    let app_for_task = app.clone();
+    let cutout = tauri::async_runtime::spawn_blocking(move || -> Result<RgbaImage, String> {
+        let original = open_image(&app_for_task, &input_path)?;
+        let inference = app_for_task.state::<InferenceState>();
+        let full = bg_remove::remove_background(inference.inner(), spec, &model_path, &original)?;
+        Ok(DynamicImage::ImageRgba8(full)
+            .resize(PREVIEW_MAX_DIM, PREVIEW_MAX_DIM, FilterType::Triangle)
+            .to_rgba8())
+    })
+    .await
+    .map_err(|e| format!("background task failed: {e}"))??;
+
+    let data_url = to_data_url_sized(&DynamicImage::ImageRgba8(cutout.clone()), PREVIEW_MAX_DIM)?;
+    let state = app.state::<BatchPreviewState>();
+    let mut guard = state.0.lock().map_err(|_| "preview state lock poisoned".to_string())?;
+    *guard = Some(cutout);
+    Ok(data_url)
+}
+
+/// Renders the cached batch sample cutout with the current batch options
+/// (background, gradient, shadow, frame, brightness) at preview resolution.
+#[tauri::command]
+pub async fn render_batch_preview(
+    app: AppHandle,
+    background_hex: Option<String>,
+    gradient: Option<GradientSpec>,
+    shadow: Option<ShadowSpec>,
+    frame: Option<FrameSpec>,
+    brightness: Option<f32>,
+) -> Result<String, String> {
+    let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
+    let frame = frame.map(|f| f.for_preview(PREVIEW_MAX_DIM));
+    let sample = {
+        let state = app.state::<BatchPreviewState>();
+        let guard = state.0.lock().map_err(|_| "preview state lock poisoned".to_string())?;
+        guard
+            .clone()
+            .ok_or_else(|| "no batch sample loaded".to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let composited = render_edit(
+            &sample,
+            &fill,
+            shadow.as_ref(),
+            frame.as_ref(),
+            brightness,
+            None,
+        );
+        to_data_url_sized(&DynamicImage::ImageRgba8(composited), PREVIEW_MAX_DIM)
+    })
+    .await
+    .map_err(|e| format!("background task failed: {e}"))?
+}
+
 #[tauri::command]
 pub async fn preview_background(
     app: AppHandle,

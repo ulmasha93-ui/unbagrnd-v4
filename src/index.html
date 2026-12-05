@@ -109,9 +109,22 @@
         </section>
 
         <section id="panel-batch" class="panel" role="tabpanel" aria-labelledby="tab-batch" hidden>
-          <details id="batch-options" class="batch-options">
+          <details id="batch-options" class="batch-options" open>
             <summary>Batch options</summary>
             <div class="batch-options-body">
+              <div class="batch-preview-box">
+                <div class="batch-preview-header">
+                  <span class="swatch-group-label">Live preview (applies to whole batch)</span>
+                  <button type="button" id="batch-preview-pick-btn" class="btn btn-secondary btn-sm">
+                    Choose sample photo
+                  </button>
+                </div>
+                <div id="batch-preview-stage" class="batch-preview-stage" hidden>
+                  <img id="batch-preview-img" alt="Batch live preview" />
+                  <div id="batch-preview-loading" class="batch-preview-loading" hidden>Updating...</div>
+                </div>
+              </div>
+
               <div class="swatch-group">
                 <span class="swatch-group-label">Background for every image</span>
                 <div class="swatch-row" id="batch-swatches"></div>

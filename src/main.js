@@ -176,6 +176,10 @@ const bgOverlayList = $("bg-overlay-list");
 
 // ---- Batch mode ----
 const batchOptionsEl = $("batch-options");
+const batchPreviewPickBtn = $("batch-preview-pick-btn");
+const batchPreviewStage = $("batch-preview-stage");
+const batchPreviewImg = $("batch-preview-img");
+const batchPreviewLoading = $("batch-preview-loading");
 const batchSwatchesEl = $("batch-swatches");
 const batchShadowEnable = $("batch-shadow-enable");
 const batchShadowControls = $("batch-shadow-controls");
@@ -300,6 +304,9 @@ let batch = null; // { entries, options, outputDir } | null
 let batchBackgroundHex = null; // null = keep transparent
 let batchGradient = null; // { from, to, angleDeg } | null
 let batchShadowPreset = "floor3d";
+let batchPreviewLoaded = false;
+let batchPreviewDebounceTimer = null;
+let batchPreviewRequestId = 0;
 
 function setStatus(text) {
   statusLine.textContent = text;
@@ -2954,6 +2961,11 @@ const I18N_RU = {
   "Output folder": "Папка сохранения",
   "File name": "Имя файла",
   "AI models": "AI-модели",
+  "Batch options": "Настройки пакета",
+  "Background for every image": "Фон для всех фото",
+  "Live preview (applies to whole batch)": "Живой предпросмотр (применится ко всему пакету)",
+  "Choose sample photo": "Выбрать фото для пробы",
+  "Updating...": "Обновление...",
   "Ready.": "Готово.",
 };
 
@@ -2994,5 +3006,70 @@ function initLanguage() {
     applyLanguage(select.value);
   });
 }
+
+function scheduleBatchPreviewUpdate() {
+  if (!batchPreviewLoaded) return;
+  batchPreviewLoading.hidden = false;
+  batchPreviewImg.classList.add("is-loading");
+  clearTimeout(batchPreviewDebounceTimer);
+  batchPreviewDebounceTimer = setTimeout(updateBatchPreview, 90);
+}
+
+async function updateBatchPreview() {
+  if (!batchPreviewLoaded) return;
+  const requestId = ++batchPreviewRequestId;
+  const opts = readBatchOptions();
+  try {
+    const dataUrl = await invoke("render_batch_preview", {
+      backgroundHex: opts.backgroundHex,
+      gradient: opts.gradient,
+      shadow: opts.shadow,
+      frame: opts.frame,
+      brightness: opts.brightness,
+    });
+    if (requestId !== batchPreviewRequestId) return;
+    batchPreviewImg.src = dataUrl;
+  } catch (err) {
+    setStatus(`Failed: ${err}`);
+  } finally {
+    if (requestId === batchPreviewRequestId) {
+      batchPreviewLoading.hidden = true;
+      batchPreviewImg.classList.remove("is-loading");
+    }
+  }
+}
+
+batchPreviewPickBtn.addEventListener("click", async () => {
+  if (busy) return;
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "gif"] }],
+  });
+  if (!selected || typeof selected !== "string") return;
+  batchPreviewStage.hidden = false;
+  batchPreviewLoading.hidden = false;
+  batchPreviewImg.classList.add("is-loading");
+  try {
+    const cutoutUrl = await invoke("prepare_batch_preview", {
+      inputPath: selected,
+      modelKey: selectedModelKey,
+    });
+    batchPreviewLoaded = true;
+    batchPreviewImg.src = cutoutUrl;
+    await updateBatchPreview();
+  } catch (err) {
+    batchPreviewLoading.hidden = true;
+    batchPreviewImg.classList.remove("is-loading");
+    setStatus(`Failed: ${err}`);
+  }
+});
+
+batchOptionsEl.addEventListener("input", () => scheduleBatchPreviewUpdate());
+batchOptionsEl.addEventListener("change", () => scheduleBatchPreviewUpdate());
+batchOptionsEl.addEventListener("click", (e) => {
+  if (e.target.closest(".swatch") || e.target.closest(".bg-shadow-preset")) {
+    scheduleBatchPreviewUpdate();
+  }
+});
 
 init();

@@ -10,7 +10,7 @@ mod refine;
 mod settings;
 mod system_usage;
 
-use commands::{BatchCancelState, LastResultState};
+use commands::{BatchCancelState, BatchPreviewState, LastResultState};
 use system_usage::SystemUsageState;
 use unbagrnd_core::bg_remove::InferenceState;
 
@@ -30,6 +30,7 @@ pub fn run() {
         .manage(SystemUsageState::new())
         .manage(LastResultState::new())
         .manage(BatchCancelState::new())
+        .manage(BatchPreviewState::new())
         .invoke_handler(tauri::generate_handler![
             commands::list_models,
             commands::get_settings,
@@ -45,6 +46,8 @@ pub fn run() {
             commands::expand_batch_paths,
             commands::preview_image,
             commands::preview_background,
+            commands::prepare_batch_preview,
+            commands::render_batch_preview,
             commands::export_background,
             commands::copy_result_to_clipboard,
             commands::copy_background_to_clipboard,
