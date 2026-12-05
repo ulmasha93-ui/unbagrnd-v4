@@ -1,0 +1,191 @@
+name: build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+jobs:
+  publish-tauri:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "macos-latest"
+            args: "--target aarch64-apple-darwin"
+          - platform: "ubuntu-24.04"
+            args: ""
+          - platform: "windows-latest"
+            args: ""
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: install Linux dependencies
+        if: matrix.platform == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@1.99
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+
+      - name: Rust build cache
+        uses: swatinem/rust-cache@v2
+        with:
+          # Restructured into a Cargo workspace (root Cargo.toml), so the
+          # build output now lives at the repo root's `target/`, not
+          # `src-tauri/target/`.
+          workspaces: ". -> target"
+
+      - name: install frontend dependencies
+        run: npm ci
+
+      - name: build and publish
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "unbagrnd ${{ github.ref_name }}"
+          releaseBody: |
+            See the assets below to download and install unbagrnd for your platform.
+
+            unbagrnd removes image backgrounds entirely on-device: no cloud API,
+            no account, and no telemetry. Pick from several background-removal
+            models in Settings; each one downloads once on first use (starting
+            at ~43 MB for the default) and is cached locally after that.
+
+            Android: see the `.apk`/`.aab` assets below - release-signed, so
+            it upgrades in-place over any previous version (see the README
+            for how to install).
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  build-android:
+    needs: publish-tauri
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          # The action's own default ("tools platform-tools") fails outright -
+          # Google removed the legacy "tools" package from the SDK repository,
+          # so `sdkmanager tools` exits 1 before platform-tools ever installs.
+          packages: platform-tools
+
+      - name: install Android NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: install Rust stable with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # aarch64 only - matches the --target aarch64 build below. `ort`'s
+          # prebuilt ONNX Runtime binaries don't cover armv7-linux-androideabi
+          # at all, and virtually every real Android device is arm64 anyway.
+          targets: aarch64-linux-android
+
+      - name: Rust build cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: install frontend dependencies
+        run: npm ci
+
+      # Restores the same upload keystore every release is signed with -
+      # required for a release build to be installable at all, and for
+      # anyone with a previous version already installed to upgrade
+      # in-place instead of hitting a signature-mismatch install error.
+      - name: decode Android signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          keystore_path="$RUNNER_TEMP/unbagrnd-upload-key.jks"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore_path"
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=$keystore_path
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          EOF
+
+      # A signed release build: optimized and stripped (tens of MB, not the
+      # ~260 MB an unstripped --debug build produces), and installable
+      # because of the keystore step above.
+      # `gen/android` is already committed to the repo, so this runs
+      # directly - no `tauri android init` needed.
+      - name: build Android APK/AAB
+        run: npx tauri android build --target aarch64
+
+      - name: locate build outputs
+        id: outputs
+        run: |
+          apk=$(find src-tauri/gen/android -name "*.apk" | head -n1)
+          aab=$(find src-tauri/gen/android -name "*.aab" | head -n1)
+          cp "$apk" "unbagrnd-${{ github.ref_name }}-android.apk"
+          cp "$aab" "unbagrnd-${{ github.ref_name }}-android.aab"
+
+      - name: upload Android build to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          draft: true
+          files: |
+            unbagrnd-${{ github.ref_name }}-android.apk
+            unbagrnd-${{ github.ref_name }}-android.aab

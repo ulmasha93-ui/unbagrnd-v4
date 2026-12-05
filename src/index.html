@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>unbagrnd</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="app-header">
+        <img class="brand-mark" src="logo.png" alt="" width="44" height="44" />
+        <div class="brand-text">
+          <div class="brand-name-row">
+            <span class="brand-name"><span class="brand-name-initial">u</span>nbagrnd</span>
+            <span class="brand-version" id="app-version"></span>
+          </div>
+          <p class="brand-tagline">AI-powered background removal — 100% on your device.</p>
+        </div>
+        <button id="settings-btn" class="btn-icon" type="button" aria-label="Settings" title="Settings">⚙</button>
+      </header>
+
+      <section class="model-bar">
+        <div class="model-bar-row">
+          <label class="model-bar-label" for="model-select">Model</label>
+          <select id="model-select" class="model-select"></select>
+          <span id="model-badge" class="model-badge"></span>
+          <button id="model-download-btn" class="btn btn-primary btn-sm" type="button" hidden>Download</button>
+        </div>
+        <div id="model-download-progress" class="model-download-progress" hidden>
+          <div class="progress-track">
+            <div id="model-progress-fill" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <span id="model-progress-label">0%</span>
+        </div>
+        <p id="model-desc" class="model-desc"></p>
+      </section>
+
+      <nav class="tabs" role="tablist" aria-label="Mode">
+        <button class="tab active" id="tab-single" role="tab" aria-selected="true" type="button">Single</button>
+        <button class="tab" id="tab-batch" role="tab" aria-selected="false" type="button">Batch</button>
+      </nav>
+
+      <main>
+        <section id="panel-single" class="panel" role="tabpanel" aria-labelledby="tab-single">
+          <div id="single-dropzone" class="dropzone">
+            <div class="dropzone-inner">
+              <span class="dropzone-icon" aria-hidden="true">⬆</span>
+              <p>Drag &amp; drop an image here</p>
+              <p class="dropzone-sub">or</p>
+              <div class="dropzone-buttons">
+                <button id="single-pick-btn" class="btn btn-secondary" type="button">Choose an image…</button>
+                <button id="single-paste-btn" class="btn btn-secondary" type="button">Paste image</button>
+              </div>
+              <p id="single-paste-hint" class="dropzone-hint">or press <kbd id="paste-shortcut">Ctrl+V</kbd> anywhere</p>
+            </div>
+          </div>
+
+          <div id="single-loading" class="loading-panel" hidden>
+            <div class="spinner"></div>
+            <p id="single-loading-text">Preparing…</p>
+            <div class="single-loading-progress">
+              <div class="progress-track">
+                <div id="single-progress-fill" class="progress-fill" style="width: 0%"></div>
+              </div>
+              <span id="single-progress-label">0%</span>
+            </div>
+          </div>
+
+          <div id="single-result" class="result" hidden>
+            <div class="preview-toolbar">
+              <div class="bg-shadow-presets" id="preview-view-toggle" role="group" aria-label="Preview layout">
+                <button type="button" class="bg-shadow-preset active" data-view="split">Side by side</button>
+                <button type="button" class="bg-shadow-preset" data-view="compare">Compare</button>
+              </div>
+            </div>
+            <div class="preview-grid" id="preview-grid">
+              <figure class="preview">
+                <figcaption>Before</figcaption>
+                <div class="preview-frame"><img id="preview-before" alt="Original image" /></div>
+              </figure>
+              <figure class="preview">
+                <figcaption>After</figcaption>
+                <div class="preview-frame checkerboard"><img id="preview-after" alt="Background removed" /></div>
+              </figure>
+            </div>
+            <div class="compare" id="preview-compare" hidden>
+              <div class="compare-frame checkerboard" id="compare-frame" style="--pos: 50%">
+                <img id="compare-after" alt="Background removed" draggable="false" />
+                <img id="compare-before" class="compare-before" alt="Original image" draggable="false" />
+                <div class="compare-divider" aria-hidden="true"><span class="compare-knob">⇔</span></div>
+                <span class="compare-label compare-label-before" aria-hidden="true">Before</span>
+                <span class="compare-label compare-label-after" aria-hidden="true">After</span>
+                <input type="range" id="compare-range" class="compare-range" min="0" max="100" step="0.1" value="50" aria-label="Before/after divider position" />
+              </div>
+            </div>
+            <div class="result-actions">
+              <span id="single-output-path" class="output-path"></span>
+              <div class="result-buttons">
+                <button id="single-copy-btn" class="btn btn-secondary" type="button" title="Copy the cutout to the clipboard">Copy</button>
+                <button id="single-refine-btn" class="btn btn-secondary" type="button">Refine</button>
+                <button id="single-edit-bg-btn" class="btn btn-secondary" type="button">Edit background</button>
+                <button id="single-mask-btn" class="btn btn-secondary" type="button" title="Save the cutout's transparency as a black-and-white mask">Export mask</button>
+                <button id="single-reveal-btn" class="btn btn-secondary" type="button">Reveal in folder</button>
+                <button id="single-reset-btn" class="btn btn-secondary" type="button">Process another</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="panel-batch" class="panel" role="tabpanel" aria-labelledby="tab-batch" hidden>
+          <details id="batch-options" class="batch-options">
+            <summary>Batch options</summary>
+            <div class="batch-options-body">
+              <div class="swatch-group">
+                <span class="swatch-group-label">Background for every image</span>
+                <div class="swatch-row" id="batch-swatches"></div>
+              </div>
+
+              <label class="bg-shadow-toggle">
+                <input type="checkbox" id="batch-shadow-enable" />
+                Add a drop shadow
+              </label>
+              <div id="batch-shadow-controls" class="bg-shadow-controls" hidden>
+                <div class="bg-shadow-presets" id="batch-shadow-presets">
+                  <button type="button" class="bg-shadow-preset active" data-preset="floor3d">Model 3D</button>
+                  <button type="button" class="bg-shadow-preset" data-preset="natural">Natural</button>
+                  <button type="button" class="bg-shadow-preset" data-preset="overhead">Overhead</button>
+                  <button type="button" class="bg-shadow-preset" data-preset="left">Left</button>
+                  <button type="button" class="bg-shadow-preset" data-preset="right">Right</button>
+                </div>
+                <label class="bg-shadow-opacity">
+                  Intensity
+                  <input type="range" id="batch-shadow-opacity" min="0" max="100" value="45" />
+                  <span id="batch-shadow-opacity-label">45%</span>
+                </label>
+                <div class="bg-shadow-subgroup">
+                  <span class="swatch-group-label">2D adjustment</span>
+                  <label class="bg-shadow-opacity">
+                    Offset X
+                    <input type="range" id="batch-shadow-offset-x" min="-30" max="30" value="0" />
+                    <span id="batch-shadow-offset-x-label">0%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Offset Y
+                    <input type="range" id="batch-shadow-offset-y" min="-20" max="30" value="0" />
+                    <span id="batch-shadow-offset-y-label">0%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Softness
+                    <input type="range" id="batch-shadow-blur" min="5" max="100" value="45" />
+                    <span id="batch-shadow-blur-label">45%</span>
+                  </label>
+                </div>
+                <div id="batch-shadow-3d-controls" class="bg-shadow-subgroup">
+                  <span class="swatch-group-label">3D floor adjustment</span>
+                  <label class="bg-shadow-opacity">
+                    Direction
+                    <input type="range" id="batch-shadow-skew-3d" min="-100" max="100" value="-45" />
+                    <span id="batch-shadow-skew-3d-label">-45%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Length
+                    <input type="range" id="batch-shadow-persp-3d" min="5" max="100" value="22" />
+                    <span id="batch-shadow-persp-3d-label">22%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Tilt
+                    <input type="range" id="batch-shadow-tilt-3d" min="-100" max="100" value="30" />
+                    <span id="batch-shadow-tilt-3d-label">30%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Contact
+                    <input type="range" id="batch-shadow-contact-3d" min="0" max="100" value="60" />
+                    <span id="batch-shadow-contact-3d-label">60%</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="swatch-group">
+                <span class="swatch-group-label">Size</span>
+                <select id="batch-size-select" class="size-select"></select>
+              </div>
+              <div id="batch-custom-size-row" class="custom-size-row" hidden>
+                <label>W <input type="number" id="batch-custom-width" min="1" max="8192" value="2000" /></label>
+                <span>×</span>
+                <label>H <input type="number" id="batch-custom-height" min="1" max="8192" value="1500" /></label>
+              </div>
+              <label class="bg-shadow-opacity" id="batch-padding-row" hidden>
+                Padding
+                <input type="range" id="batch-padding" min="0" max="50" value="0" />
+                <span id="batch-padding-label">0%</span>
+              </label>
+              <label class="bg-shadow-opacity">
+                Brightness
+                <input type="range" id="batch-brightness" min="-50" max="100" value="0" />
+                <span id="batch-brightness-label">0%</span>
+              </label>
+
+              <label class="batch-name-field">
+                <span class="swatch-group-label">File name</span>
+                <input type="text" id="batch-name-template" placeholder="{name}-nobg" spellcheck="false" autocomplete="off" />
+              </label>
+              <p class="bg-editor-hint">
+                <code>{name}</code> is the original file name and <code>{index}</code>
+                its position in the batch. Leave empty for the default.
+              </p>
+            </div>
+          </details>
+
+          <div id="batch-dropzone" class="dropzone">
+            <div class="dropzone-inner">
+              <span class="dropzone-icon" aria-hidden="true">⬆</span>
+              <p>Drag &amp; drop images or a folder here</p>
+              <p class="dropzone-sub">or</p>
+              <div class="dropzone-buttons">
+                <button id="batch-pick-files-btn" class="btn btn-secondary" type="button">Choose images…</button>
+                <button id="batch-pick-folder-btn" class="btn btn-secondary" type="button">Choose a folder…</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="batch-result" class="result" hidden>
+            <div class="batch-progress">
+              <div class="progress-track">
+                <div id="batch-progress-fill" class="progress-fill" style="width: 0%"></div>
+              </div>
+              <span id="batch-progress-label">0 / 0</span>
+            </div>
+            <ul id="batch-file-list" class="file-list"></ul>
+            <div class="result-actions">
+              <span id="batch-summary" class="output-path"></span>
+              <div class="result-buttons batch-buttons">
+                <button id="batch-cancel-btn" class="btn btn-secondary" type="button" data-keep-enabled hidden>Cancel</button>
+                <button id="batch-retry-btn" class="btn btn-secondary" type="button" hidden>Retry failed</button>
+                <button id="batch-zip-btn" class="btn btn-secondary" type="button" hidden>Export ZIP…</button>
+                <button id="batch-reveal-btn" class="btn btn-secondary" type="button">Reveal output folder</button>
+                <button id="batch-reset-btn" class="btn btn-secondary" type="button">Process another batch</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <section class="output-settings">
+        <label class="output-settings-label" for="output-dir-display">Save to</label>
+        <div class="output-settings-row">
+          <span id="output-dir-display" class="output-dir-display">Same folder as the original image</span>
+          <button id="choose-output-dir-btn" class="btn btn-link" type="button">Change…</button>
+          <button id="clear-output-dir-btn" class="btn btn-link" type="button" hidden>Reset to default</button>
+        </div>
+      </section>
+
+      <footer class="app-footer">
+        <span id="status-line">Ready.</span>
+        <span id="resource-usage" class="resource-usage"></span>
+      </footer>
+    </div>
+
+    <div id="refine-editor-overlay" class="bg-editor-overlay" hidden>
+      <div class="bg-editor">
+        <div class="bg-editor-topbar">
+          <button id="refine-done-btn" class="btn btn-secondary" type="button">Done</button>
+          <div class="bg-editor-topbar-center">
+            <button id="refine-undo-btn" class="btn-icon" type="button" title="Undo" disabled>↶</button>
+            <button id="refine-redo-btn" class="btn-icon" type="button" title="Redo" disabled>↷</button>
+          </div>
+          <div class="bg-editor-topbar-right">
+            <button id="refine-mask-btn" class="btn btn-secondary" type="button" title="Save the cutout's transparency as a black-and-white mask"><span class="label-full">Download mask</span><span class="label-short">Mask</span></button>
+            <button id="refine-download-btn" class="btn btn-primary" type="button">Download</button>
+          </div>
+        </div>
+        <div class="bg-editor-body">
+          <div class="bg-editor-canvas-wrap">
+            <div class="bg-editor-canvas checkerboard">
+              <canvas id="refine-canvas"></canvas>
+              <div id="refine-loading" class="bg-editor-loading" hidden>
+                <span class="spinner"></span>
+              </div>
+            </div>
+          </div>
+          <aside class="bg-editor-sidebar">
+            <h3>Refine</h3>
+            <div class="swatch-group">
+              <span class="swatch-group-label">Mode</span>
+              <div class="refine-mode-row" id="refine-mode-row">
+                <button type="button" class="bg-shadow-preset active" data-mode="erase">Erase</button>
+                <button type="button" class="bg-shadow-preset" data-mode="restore">Restore</button>
+              </div>
+            </div>
+            <p class="bg-editor-hint" id="refine-mode-hint">
+              Paint over parts of the subject you want to remove.
+            </p>
+
+            <label class="bg-shadow-opacity">
+              Brush size
+              <input type="range" id="refine-brush-size" min="1" max="40" value="10" />
+              <span id="refine-brush-size-label">10%</span>
+            </label>
+
+            <div class="bg-editor-divider"></div>
+
+            <div class="swatch-group" id="refine-restore-to-group" hidden>
+              <span class="swatch-group-label">Restore to</span>
+              <div class="refine-restore-row" id="refine-restore-row">
+                <button type="button" class="refine-restore-btn active" data-restore-to="original">
+                  <img id="refine-restore-original-thumb" alt="" />
+                  <span>Original</span>
+                </button>
+                <button type="button" class="refine-restore-btn" data-restore-to="start">
+                  <img id="refine-restore-start-thumb" alt="" />
+                  <span>Start</span>
+                </button>
+              </div>
+              <div class="bg-editor-divider"></div>
+            </div>
+
+            <div class="refine-actions">
+              <button id="refine-clear-btn" class="btn btn-link" type="button">Clear</button>
+              <button id="refine-apply-btn" class="btn btn-secondary" type="button">Apply</button>
+            </div>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Edge</h3>
+            <p class="bg-editor-hint" id="edge-hint">
+              Clean up the outline — handy for hair and fur. Shift
+              shrinks (−) or grows (+) the subject.
+            </p>
+            <label class="bg-shadow-opacity edge-slider">
+              Shift
+              <input type="range" id="edge-shift" min="-20" max="20" value="0" />
+              <span id="edge-shift-label">0.0%</span>
+            </label>
+            <label class="bg-shadow-opacity edge-slider">
+              Smooth
+              <input type="range" id="edge-smooth" min="0" max="10" value="0" />
+              <span id="edge-smooth-label">0.0%</span>
+            </label>
+            <label class="bg-shadow-opacity edge-slider">
+              Feather
+              <input type="range" id="edge-feather" min="0" max="20" value="0" />
+              <span id="edge-feather-label">0.0%</span>
+            </label>
+            <div class="refine-actions">
+              <button id="edge-reset-btn" class="btn btn-link" type="button" disabled>Reset</button>
+              <button id="edge-apply-btn" class="btn btn-secondary" type="button" disabled>Apply edge</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="background-editor-overlay" class="bg-editor-overlay" hidden>
+      <div class="bg-editor">
+        <div class="bg-editor-topbar">
+          <button id="bg-editor-done-btn" class="btn btn-secondary" type="button">Done</button>
+          <div class="bg-editor-topbar-right">
+            <button id="bg-editor-copy-btn" class="btn btn-secondary" type="button" title="Copy the result to the clipboard">Copy</button>
+            <button id="bg-editor-download-btn" class="btn btn-primary" type="button">Download</button>
+          </div>
+        </div>
+        <div class="bg-editor-body">
+          <div class="bg-editor-canvas-wrap">
+            <div class="bg-editor-canvas checkerboard">
+              <img id="bg-editor-preview" alt="Background preview" />
+              <div id="bg-editor-loading" class="bg-editor-loading" hidden>
+                <span class="spinner"></span>
+              </div>
+            </div>
+          </div>
+          <aside class="bg-editor-sidebar">
+            <h3>Background</h3>
+            <div class="swatch-group">
+              <span class="swatch-group-label">Basic colors</span>
+              <div class="swatch-row" id="bg-swatches-basic"></div>
+            </div>
+            <div class="swatch-group">
+              <span class="swatch-group-label">Pastels</span>
+              <div class="swatch-row" id="bg-swatches-pastel"></div>
+            </div>
+            <div class="swatch-group">
+              <span class="swatch-group-label">Neutrals</span>
+              <div class="swatch-row" id="bg-swatches-neutral"></div>
+            </div>
+            <div class="swatch-group" id="bg-swatches-image-group" hidden>
+              <span class="swatch-group-label">From your image</span>
+              <div class="swatch-row" id="bg-swatches-image"></div>
+            </div>
+            <div class="swatch-group">
+              <span class="swatch-group-label">ID photo</span>
+              <div class="swatch-row" id="bg-swatches-id"></div>
+            </div>
+            <div class="swatch-group">
+              <span class="swatch-group-label">Gradients</span>
+              <div class="swatch-row" id="bg-swatches-gradient"></div>
+            </div>
+            <div id="bg-gradient-controls" class="bg-gradient-controls" hidden>
+              <label class="bg-gradient-color">
+                From
+                <input type="color" id="bg-gradient-from" />
+              </label>
+              <label class="bg-gradient-color">
+                To
+                <input type="color" id="bg-gradient-to" />
+              </label>
+              <label class="bg-shadow-opacity">
+                Angle
+                <input type="range" id="bg-gradient-angle" min="0" max="359" value="180" />
+                <span id="bg-gradient-angle-label">180°</span>
+              </label>
+            </div>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Size &amp; crop</h3>
+            <div class="swatch-group">
+              <span class="swatch-group-label">Output size</span>
+              <select id="bg-size-select" class="size-select"></select>
+            </div>
+            <div id="bg-custom-size-row" class="custom-size-row" hidden>
+              <label>W <input type="number" id="bg-custom-width" min="1" max="8192" value="2000" /></label>
+              <span>×</span>
+              <label>H <input type="number" id="bg-custom-height" min="1" max="8192" value="1500" /></label>
+            </div>
+            <p class="bg-editor-hint" id="bg-size-hint"></p>
+            <label class="bg-shadow-toggle">
+              <input type="checkbox" id="bg-crop-enable" />
+              Crop to subject
+            </label>
+            <label class="bg-shadow-opacity">
+              Padding
+              <input type="range" id="bg-padding" min="0" max="50" value="0" />
+              <span id="bg-padding-label">0%</span>
+            </label>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Brightness</h3>
+            <label class="bg-shadow-opacity">
+              Lighten
+              <input type="range" id="bg-brightness" min="-50" max="100" value="0" />
+              <span id="bg-brightness-label">0%</span>
+            </label>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Picture-in-Picture (Layers)</h3>
+            <p class="bg-editor-hint">
+              Combine multiple transparent PNG photos on the same background.
+            </p>
+            <input type="file" id="bg-overlay-file-input" accept="image/png,image/webp,image/*" multiple hidden />
+            <button type="button" id="bg-overlay-add-btn" class="secondary-btn" style="width: 100%; margin-bottom: 10px;">
+              + Add transparent photo
+            </button>
+            <div id="bg-overlay-list" class="bg-overlay-list"></div>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Shadow</h3>
+            <p class="bg-editor-hint">
+              Adds a soft drop shadow beneath your subject, computed
+              on-device from its outline — no AI, no network.
+            </p>
+            <label class="bg-shadow-toggle">
+              <input type="checkbox" id="bg-shadow-enable" />
+              Enable drop shadow
+            </label>
+            <div id="bg-shadow-controls" class="bg-shadow-controls" hidden>
+              <div class="bg-shadow-presets" id="bg-shadow-presets">
+                <button type="button" class="bg-shadow-preset active" data-preset="floor3d">Model 3D</button>
+                <button type="button" class="bg-shadow-preset" data-preset="natural">Natural</button>
+                <button type="button" class="bg-shadow-preset" data-preset="overhead">Overhead</button>
+                <button type="button" class="bg-shadow-preset" data-preset="left">Left</button>
+                <button type="button" class="bg-shadow-preset" data-preset="right">Right</button>
+                <button type="button" class="bg-shadow-preset" data-preset="custom">Custom</button>
+              </div>
+              <div id="bg-shadow-custom-controls" class="bg-shadow-custom" hidden>
+                <label>
+                  Angle
+                  <input type="range" id="bg-shadow-angle" min="0" max="359" value="0" />
+                </label>
+                <label>
+                  Distance
+                  <input type="range" id="bg-shadow-distance" min="0" max="30" value="8" />
+                </label>
+              </div>
+              <label class="bg-shadow-opacity">
+                Intensity
+                <input type="range" id="bg-shadow-opacity" min="0" max="100" value="45" />
+                <span id="bg-shadow-opacity-label">45%</span>
+              </label>
+              <div class="bg-shadow-subgroup">
+                <span class="swatch-group-label">2D adjustment</span>
+                <label class="bg-shadow-opacity">
+                  Offset X
+                  <input type="range" id="bg-shadow-offset-x" min="-30" max="30" value="0" />
+                  <span id="bg-shadow-offset-x-label">0%</span>
+                </label>
+                <label class="bg-shadow-opacity">
+                  Offset Y
+                  <input type="range" id="bg-shadow-offset-y" min="-20" max="30" value="0" />
+                  <span id="bg-shadow-offset-y-label">0%</span>
+                </label>
+                <label class="bg-shadow-opacity">
+                  Softness
+                  <input type="range" id="bg-shadow-blur" min="5" max="100" value="45" />
+                  <span id="bg-shadow-blur-label">45%</span>
+                </label>
+              </div>
+              <div id="bg-shadow-3d-controls" class="bg-shadow-subgroup">
+                <span class="swatch-group-label">3D floor adjustment</span>
+                <label class="bg-shadow-opacity">
+                  Direction
+                  <input type="range" id="bg-shadow-skew-3d" min="-100" max="100" value="-45" />
+                  <span id="bg-shadow-skew-3d-label">-45%</span>
+                </label>
+                <label class="bg-shadow-opacity">
+                  Length
+                  <input type="range" id="bg-shadow-persp-3d" min="5" max="100" value="22" />
+                  <span id="bg-shadow-persp-3d-label">22%</span>
+                </label>
+                <label class="bg-shadow-opacity">
+                  Tilt
+                  <input type="range" id="bg-shadow-tilt-3d" min="-100" max="100" value="30" />
+                  <span id="bg-shadow-tilt-3d-label">30%</span>
+                </label>
+                <label class="bg-shadow-opacity">
+                  Contact
+                  <input type="range" id="bg-shadow-contact-3d" min="0" max="100" value="60" />
+                  <span id="bg-shadow-contact-3d-label">60%</span>
+                </label>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="settings-overlay" class="settings-overlay" hidden>
+      <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="settings-header">
+          <h2 id="settings-title">Settings</h2>
+          <button id="settings-close-btn" class="btn-icon" type="button" aria-label="Close settings">✕</button>
+        </div>
+        <div class="settings-body">
+          <section class="settings-section">
+            <h3>Appearance</h3>
+            <div class="settings-row">
+              <span>Theme</span>
+              <select id="theme-select">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <span>Language</span>
+              <select id="language-select">
+                <option value="en">English</option>
+                <option value="ru">Русский</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Export</h3>
+            <div class="settings-row">
+              <span>Save output as</span>
+              <select id="export-format-select">
+                <option value="png">PNG</option>
+                <option value="webp">WebP</option>
+                <option value="svg">SVG</option>
+              </select>
+            </div>
+            <div class="settings-row" id="webp-quality-row" hidden>
+              <span>WebP quality</span>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <input type="range" id="webp-quality-input" min="50" max="100" value="88" />
+                <span id="webp-quality-label">88%</span>
+              </div>
+            </div>
+            <p class="settings-hint">
+              WebP is a smaller lossless file with the same transparency as
+              PNG. SVG wraps the result as a scalable, vector-embedded image.
+            </p>
+          </section>
+
+          <section class="settings-section">
+            <h3>Models</h3>
+            <ul id="settings-model-list" class="settings-model-list"></ul>
+            <button id="clear-all-models-btn" class="btn btn-link" type="button">Clear all cached models</button>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
