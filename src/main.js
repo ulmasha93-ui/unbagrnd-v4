@@ -177,6 +177,7 @@ const bgOverlayList = $("bg-overlay-list");
 // ---- Batch mode ----
 const batchOptionsEl = $("batch-options");
 const batchPreviewPickBtn = $("batch-preview-pick-btn");
+const batchSetupEl = $("batch-setup");
 const batchPreviewStage = $("batch-preview-stage");
 const batchPreviewImg = $("batch-preview-img");
 const batchPreviewLoading = $("batch-preview-loading");
@@ -213,8 +214,6 @@ const batchBrightnessInput = $("batch-brightness");
 const batchBrightnessLabel = $("batch-brightness-label");
 const batchDropzone = $("batch-dropzone");
 const batchPickFilesBtn = $("batch-pick-files-btn");
-const batchStartBtn = $("batch-start-btn");
-const batchPreviewBackBtn = $("batch-preview-back-btn");
 const batchPickFolderBtn = $("batch-pick-folder-btn");
 const batchResult = $("batch-result");
 const batchProgressFill = $("batch-progress-fill");
@@ -431,8 +430,6 @@ function setBusy(isBusy) {
     if (btn.hasAttribute("data-keep-enabled")) continue;
     btn.disabled = isBusy;
   }
-  // `Start batch` is only enabled once a batch has been chosen.
-  if (typeof updateBatchStartState === "function") updateBatchStartState();
 }
 
 function formatBytes(bytes) {
@@ -2255,61 +2252,25 @@ singleRefineBtn.addEventListener("click", async () => {
 // Batch mode
 // ---------------------------------------------------------------------
 
-/**
- * Batch mode picks the photos first and runs them later: `Start batch` uses the
- * paths chosen here, so the settings on the right can be tweaked in between.
- */
-let pendingBatchPaths = null;
-
-function rememberBatchPaths(paths) {
-  pendingBatchPaths = paths && paths.length > 0 ? paths : null;
-  updateBatchStartState();
-}
-
-function updateBatchStartState() {
-  if (!batchStartBtn) return;
-  batchStartBtn.disabled = pendingBatchPaths === null || busy;
-  batchStartBtn.textContent = pendingBatchPaths
-    ? `Start batch (${pendingBatchPaths.length})`
-    : "Start batch";
-}
-
 batchPickFilesBtn.addEventListener("click", async () => {
   const picked = await open({ multiple: true, directory: false, filters: IMAGE_FILTERS });
   if (picked && picked.length > 0) {
-    rememberBatchPaths(picked);
+    await processBatch(picked);
   }
 });
 
 batchPickFolderBtn.addEventListener("click", async () => {
   const picked = await open({ multiple: false, directory: true });
   if (picked) {
-    rememberBatchPaths([picked]);
-  }
-});
-
-batchStartBtn.addEventListener("click", async () => {
-  if (!pendingBatchPaths || busy) return;
-  const paths = pendingBatchPaths;
-  pendingBatchPaths = null;
-  updateBatchStartState();
-  await processBatch(paths);
-});
-
-/** Returns to the "choose the batch" step while keeping the preview loaded. */
-batchPreviewBackBtn.addEventListener("click", () => {
-  setBatchPreviewVisible(false);
-  if (batchDropzone.classList.contains("drag-over")) {
-    batchDropzone.classList.remove("drag-over");
+    await processBatch([picked]);
   }
 });
 
 batchResetBtn.addEventListener("click", () => {
   batch = null;
-  pendingBatchPaths = null;
-  updateBatchStartState();
   batchResult.hidden = true;
   setBatchSetupVisible(true);
+  setBatchPreviewVisible(batchPreviewLoaded);
   batchFileList.innerHTML = "";
 });
 
@@ -2321,10 +2282,20 @@ batchRevealBtn.addEventListener("click", () => {
 
 // ---- Batch options (background, shadow, file name) ----
 
-/** The options card and drop zone are shown together, and hidden once a run starts. */
+/**
+ * The drop zone (left) and the settings column (right) are shown together and
+ * hidden once a run starts. The settings column stays usable on its own so the
+ * sample photo can be inspected while the options are tweaked.
+ */
 function setBatchSetupVisible(visible) {
-  batchDropzone.hidden = !visible;
+  batchSetupEl.hidden = !visible;
   batchOptionsEl.hidden = !visible;
+}
+
+/** Once a sample photo is picked, its preview replaces the drop zone. */
+function setBatchPreviewVisible(visible) {
+  batchPreviewStage.hidden = !visible;
+  batchDropzone.hidden = visible;
 }
 
 /** The default file name changes from `-nobg` to `-bg` once a background or shadow is applied. */
@@ -2804,19 +2775,6 @@ function parentDir(path) {
   return idx >= 0 ? path.slice(0, idx) : path;
 }
 
-// A batch that has ended (finished or cancelled) can be re-run with the same
-// photos: the button brings the setup back with those paths still staged.
-batchRetryBtn.addEventListener("click", () => {
-  if (busy || !batch) return;
-  const paths = batch.entries.map((entry) => entry.path);
-  if (paths.length === 0) return;
-  batchResult.hidden = true;
-  setBatchSetupVisible(true);
-  setBatchPreviewVisible(batchPreviewLoaded);
-  rememberBatchPaths(paths);
-  setStatus(`${paths.length} photo(s) ready - press "Start batch".`);
-});
-
 // ---------------------------------------------------------------------
 // Drag & drop (real filesystem paths, via the Tauri webview)
 // ---------------------------------------------------------------------
@@ -2831,9 +2789,7 @@ const dropzones = [
     if (paths.length > 0) await processSingle(paths[0]);
   }),
   setupDropzone(batchDropzone, async (paths) => {
-    // Staged, not started: the batch runs from `Start batch` so the settings
-    // on the right can be adjusted first.
-    if (paths.length > 0) rememberBatchPaths(paths);
+    if (paths.length > 0) await processBatch(paths);
   }),
 ];
 
@@ -2846,7 +2802,9 @@ function activeDropzone() {
   // so both the zone and its panel have to be visible.
   return (
     dropzones.find(
-      (zone) => !zone.el.hidden && !zone.el.closest('[role="tabpanel"]').hidden,
+      (zone) =>
+        (!zone.el.hidden || (zone.el === batchDropzone && !batchPreviewStage.hidden)) &&
+        !zone.el.closest('[role="tabpanel"]').hidden,
     ) ?? null
   );
 }
@@ -2857,15 +2815,21 @@ async function setupDragAndDrop() {
     const payload = event.payload;
     if (payload.type === "enter" || payload.type === "over") {
       const zone = activeDropzone();
-      for (const z of dropzones) z.highlight(z === zone);
+      for (const z of dropzones) z.highlight(z === zone && !z.el.hidden);
+      batchPreviewStage.classList.toggle(
+        "drag-over",
+        zone?.el === batchDropzone && !batchPreviewStage.hidden,
+      );
     } else if (payload.type === "drop") {
       for (const z of dropzones) z.highlight(false);
+      batchPreviewStage.classList.remove("drag-over");
       const zone = activeDropzone();
       if (zone && !busy) {
         zone.onPaths(payload.paths);
       }
     } else {
       for (const z of dropzones) z.highlight(false);
+      batchPreviewStage.classList.remove("drag-over");
     }
   });
 }
@@ -3019,14 +2983,10 @@ const I18N_RU = {
   "AI models": "AI-модели",
   "Batch options": "Настройки пакета",
   "Background for every image": "Фон для всех фото",
-  "Live preview (applies to whole batch)": "Живой предпросмотр (применится ко всему пакету)",
+  "Batch settings": "Настройки пакета",
   "Choose sample photo": "Выбрать фото для пробы",
+  "Live preview": "Живой предпросмотр",
   "Updating...": "Обновление...",
-  "Start batch": "Запустить пакет",
-  "Start batch (": "Запустить пакет (",
-  "Choose batch": "Выбрать пакет",
-  "Settings on the right apply to every photo in the batch.":
-    "Настройки справа применятся ко всем фото пакета.",
   "Ready.": "Готово.",
 };
 
@@ -3107,7 +3067,7 @@ batchPreviewPickBtn.addEventListener("click", async () => {
     filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "gif"] }],
   });
   if (!selected || typeof selected !== "string") return;
-  batchPreviewStage.hidden = false;
+  setBatchPreviewVisible(true);
   batchPreviewLoading.hidden = false;
   batchPreviewImg.classList.add("is-loading");
   try {
@@ -3124,8 +3084,6 @@ batchPreviewPickBtn.addEventListener("click", async () => {
     setStatus(`Failed: ${err}`);
   }
 });
-
-updateBatchStartState();
 
 batchOptionsEl.addEventListener("input", () => scheduleBatchPreviewUpdate());
 batchOptionsEl.addEventListener("change", () => scheduleBatchPreviewUpdate());
