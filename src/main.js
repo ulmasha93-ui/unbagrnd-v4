@@ -213,6 +213,8 @@ const batchBrightnessInput = $("batch-brightness");
 const batchBrightnessLabel = $("batch-brightness-label");
 const batchDropzone = $("batch-dropzone");
 const batchPickFilesBtn = $("batch-pick-files-btn");
+const batchStartBtn = $("batch-start-btn");
+const batchPreviewBackBtn = $("batch-preview-back-btn");
 const batchPickFolderBtn = $("batch-pick-folder-btn");
 const batchResult = $("batch-result");
 const batchProgressFill = $("batch-progress-fill");
@@ -429,6 +431,8 @@ function setBusy(isBusy) {
     if (btn.hasAttribute("data-keep-enabled")) continue;
     btn.disabled = isBusy;
   }
+  // `Start batch` is only enabled once a batch has been chosen.
+  if (typeof updateBatchStartState === "function") updateBatchStartState();
 }
 
 function formatBytes(bytes) {
@@ -2251,22 +2255,59 @@ singleRefineBtn.addEventListener("click", async () => {
 // Batch mode
 // ---------------------------------------------------------------------
 
+/**
+ * Batch mode picks the photos first and runs them later: `Start batch` uses the
+ * paths chosen here, so the settings on the right can be tweaked in between.
+ */
+let pendingBatchPaths = null;
+
+function rememberBatchPaths(paths) {
+  pendingBatchPaths = paths && paths.length > 0 ? paths : null;
+  updateBatchStartState();
+}
+
+function updateBatchStartState() {
+  if (!batchStartBtn) return;
+  batchStartBtn.disabled = pendingBatchPaths === null || busy;
+  batchStartBtn.textContent = pendingBatchPaths
+    ? `Start batch (${pendingBatchPaths.length})`
+    : "Start batch";
+}
+
 batchPickFilesBtn.addEventListener("click", async () => {
   const picked = await open({ multiple: true, directory: false, filters: IMAGE_FILTERS });
   if (picked && picked.length > 0) {
-    await processBatch(picked);
+    rememberBatchPaths(picked);
   }
 });
 
 batchPickFolderBtn.addEventListener("click", async () => {
   const picked = await open({ multiple: false, directory: true });
   if (picked) {
-    await processBatch([picked]);
+    rememberBatchPaths([picked]);
+  }
+});
+
+batchStartBtn.addEventListener("click", async () => {
+  if (!pendingBatchPaths || busy) return;
+  const paths = pendingBatchPaths;
+  pendingBatchPaths = null;
+  updateBatchStartState();
+  await processBatch(paths);
+});
+
+/** Returns to the "choose the batch" step while keeping the preview loaded. */
+batchPreviewBackBtn.addEventListener("click", () => {
+  setBatchPreviewVisible(false);
+  if (batchDropzone.classList.contains("drag-over")) {
+    batchDropzone.classList.remove("drag-over");
   }
 });
 
 batchResetBtn.addEventListener("click", () => {
   batch = null;
+  pendingBatchPaths = null;
+  updateBatchStartState();
   batchResult.hidden = true;
   setBatchSetupVisible(true);
   batchFileList.innerHTML = "";
@@ -2763,6 +2804,19 @@ function parentDir(path) {
   return idx >= 0 ? path.slice(0, idx) : path;
 }
 
+// A batch that has ended (finished or cancelled) can be re-run with the same
+// photos: the button brings the setup back with those paths still staged.
+batchRetryBtn.addEventListener("click", () => {
+  if (busy || !batch) return;
+  const paths = batch.entries.map((entry) => entry.path);
+  if (paths.length === 0) return;
+  batchResult.hidden = true;
+  setBatchSetupVisible(true);
+  setBatchPreviewVisible(batchPreviewLoaded);
+  rememberBatchPaths(paths);
+  setStatus(`${paths.length} photo(s) ready - press "Start batch".`);
+});
+
 // ---------------------------------------------------------------------
 // Drag & drop (real filesystem paths, via the Tauri webview)
 // ---------------------------------------------------------------------
@@ -2777,7 +2831,9 @@ const dropzones = [
     if (paths.length > 0) await processSingle(paths[0]);
   }),
   setupDropzone(batchDropzone, async (paths) => {
-    if (paths.length > 0) await processBatch(paths);
+    // Staged, not started: the batch runs from `Start batch` so the settings
+    // on the right can be adjusted first.
+    if (paths.length > 0) rememberBatchPaths(paths);
   }),
 ];
 
@@ -2966,6 +3022,11 @@ const I18N_RU = {
   "Live preview (applies to whole batch)": "Живой предпросмотр (применится ко всему пакету)",
   "Choose sample photo": "Выбрать фото для пробы",
   "Updating...": "Обновление...",
+  "Start batch": "Запустить пакет",
+  "Start batch (": "Запустить пакет (",
+  "Choose batch": "Выбрать пакет",
+  "Settings on the right apply to every photo in the batch.":
+    "Настройки справа применятся ко всем фото пакета.",
   "Ready.": "Готово.",
 };
 
@@ -3063,6 +3124,8 @@ batchPreviewPickBtn.addEventListener("click", async () => {
     setStatus(`Failed: ${err}`);
   }
 });
+
+updateBatchStartState();
 
 batchOptionsEl.addEventListener("input", () => scheduleBatchPreviewUpdate());
 batchOptionsEl.addEventListener("change", () => scheduleBatchPreviewUpdate());
