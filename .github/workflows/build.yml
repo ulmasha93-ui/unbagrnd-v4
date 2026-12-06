@@ -85,7 +85,7 @@ jobs:
           args: ${{ matrix.args }}
 
   build-android:
-       needs: []
+    needs: []
     permissions:
       contents: write
     runs-on: ubuntu-24.04
