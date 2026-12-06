@@ -1148,40 +1148,47 @@ main {
   color: #e55;
 }
 
-.batch-preview-box {
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-alt);
+/* Batch tab: photo/preview on the left, settings on the right */
+.batch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  align-items: start;
 }
 
-.batch-preview-header {
+.batch-layout[hidden] {
+  display: none;
+}
+
+.batch-main {
+  min-width: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.btn-sm {
-  padding: 5px 10px;
-  font-size: 0.82rem;
+.batch-dropzone {
+  padding: 40px 24px;
 }
 
+.batch-preview-stage.drag-over {
+  border-color: var(--accent);
+}
+
+/* The preview takes the drop zone's place once a sample photo is chosen. */
 .batch-preview-stage[hidden] {
   display: none;
 }
 
 .batch-preview-stage {
   position: relative;
-  margin-top: 10px;
-  min-height: 180px;
-  max-height: 360px;
+  min-height: 320px;
+  height: min(62vh, 620px);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   overflow: hidden;
   background-image:
     linear-gradient(45deg, rgba(128, 128, 128, 0.14) 25%, transparent 25%),
@@ -1194,7 +1201,7 @@ main {
 
 .batch-preview-stage img {
   max-width: 100%;
-  max-height: 340px;
+  max-height: 100%;
   object-fit: contain;
   display: block;
 }
@@ -1216,6 +1223,63 @@ main {
   background: rgba(0, 0, 0, 0.65);
   color: #fff;
   font-size: 0.78rem;
+}
+
+/* Settings column: scrolls on its own so both panes fit one screen. */
+.batch-options {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  max-height: min(82vh, 860px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.batch-options[hidden] {
+  display: none;
+}
+
+.batch-options-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.batch-options-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.batch-options-body {
+  padding: 4px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.batch-options-body > .swatch-group:first-child {
+  margin-top: 12px;
+}
+
+@media (max-width: 980px) {
+  .batch-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .batch-options {
+    max-height: none;
+  }
+
+  .batch-preview-stage {
+    height: min(50vh, 420px);
+  }
 }
 
 .bg-shadow-presets {
@@ -1349,66 +1413,6 @@ input[type="range"] {
 .edge-slider span {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-/* Batch options (shown above the batch drop zone) */
-.batch-options {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  margin-bottom: 14px;
-}
-
-.batch-options[hidden] {
-  display: none;
-}
-
-.batch-options > summary {
-  cursor: pointer;
-  padding: 10px 14px;
-  font-size: 13px;
-  font-weight: 700;
-  list-style-position: inside;
-}
-
-.batch-options-body {
-  padding: 4px 14px 14px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.batch-options-body > .swatch-group:first-child {
-  margin-top: 12px;
-}
-
-.batch-name-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.batch-name-field input {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background-color: var(--surface-alt);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  padding: 7px 10px;
-}
-
-.batch-name-field input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.batch-options code {
-  font-size: 12px;
-  background: var(--surface-alt);
-  border-radius: 4px;
-  padding: 1px 4px;
 }
 
 .batch-buttons {

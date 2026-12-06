@@ -108,129 +108,130 @@
           </div>
         </section>
 
-        <section id="panel-batch" class="panel" role="tabpanel" aria-labelledby="tab-batch" hidden>
-          <details id="batch-options" class="batch-options" open>
-            <summary>Batch options</summary>
-            <div class="batch-options-body">
-              <div class="batch-preview-box">
-                <div class="batch-preview-header">
-                  <span class="swatch-group-label">Live preview (applies to whole batch)</span>
-                  <button type="button" id="batch-preview-pick-btn" class="btn btn-secondary btn-sm">
-                    Choose sample photo
-                  </button>
-                </div>
-                <div id="batch-preview-stage" class="batch-preview-stage" hidden>
-                  <img id="batch-preview-img" alt="Batch live preview" />
-                  <div id="batch-preview-loading" class="batch-preview-loading" hidden>Updating...</div>
+        <section id="panel-batch" class="panel panel-batch" role="tabpanel" aria-labelledby="tab-batch" hidden>
+          <div id="batch-setup" class="batch-layout">
+            <div class="batch-main">
+              <div id="batch-dropzone" class="dropzone batch-dropzone">
+                <div class="dropzone-inner">
+                  <span class="dropzone-icon" aria-hidden="true">⬆</span>
+                  <p>Drag &amp; drop images or a folder here</p>
+                  <p class="dropzone-sub">or</p>
+                  <div class="dropzone-buttons">
+                    <button id="batch-pick-files-btn" class="btn btn-secondary" type="button">Choose images…</button>
+                    <button id="batch-pick-folder-btn" class="btn btn-secondary" type="button">Choose a folder…</button>
+                  </div>
                 </div>
               </div>
 
-              <div class="swatch-group">
-                <span class="swatch-group-label">Background for every image</span>
-                <div class="swatch-row" id="batch-swatches"></div>
+              <div id="batch-preview-stage" class="batch-preview-stage" hidden>
+                <img id="batch-preview-img" alt="Batch live preview" />
+                <div id="batch-preview-loading" class="batch-preview-loading" hidden>Updating...</div>
               </div>
+            </div>
 
-              <label class="bg-shadow-toggle">
-                <input type="checkbox" id="batch-shadow-enable" />
-                Add a drop shadow
-              </label>
-              <div id="batch-shadow-controls" class="bg-shadow-controls" hidden>
-                <div class="bg-shadow-presets" id="batch-shadow-presets">
-                  <button type="button" class="bg-shadow-preset active" data-preset="floor3d">Model 3D</button>
-                  <button type="button" class="bg-shadow-preset" data-preset="natural">Natural</button>
-                  <button type="button" class="bg-shadow-preset" data-preset="overhead">Overhead</button>
-                  <button type="button" class="bg-shadow-preset" data-preset="left">Left</button>
-                  <button type="button" class="bg-shadow-preset" data-preset="right">Right</button>
+            <aside id="batch-options" class="batch-options" aria-label="Batch options">
+              <div class="batch-options-head">
+                <span class="batch-options-title">Batch settings</span>
+                <button type="button" id="batch-preview-pick-btn" class="btn btn-secondary btn-sm">
+                  Choose sample photo
+                </button>
+              </div>
+              <div class="batch-options-body">
+                <div class="swatch-group">
+                  <span class="swatch-group-label">Background for every image</span>
+                  <div class="swatch-row" id="batch-swatches"></div>
                 </div>
-                <label class="bg-shadow-opacity">
-                  Intensity
-                  <input type="range" id="batch-shadow-opacity" min="0" max="100" value="45" />
-                  <span id="batch-shadow-opacity-label">45%</span>
+
+                <label class="bg-shadow-toggle">
+                  <input type="checkbox" id="batch-shadow-enable" />
+                  Add a drop shadow
                 </label>
-                <div class="bg-shadow-subgroup">
-                  <span class="swatch-group-label">2D adjustment</span>
+                <div id="batch-shadow-controls" class="bg-shadow-controls" hidden>
+                  <div class="bg-shadow-presets" id="batch-shadow-presets">
+                    <button type="button" class="bg-shadow-preset active" data-preset="floor3d">Model 3D</button>
+                    <button type="button" class="bg-shadow-preset" data-preset="natural">Natural</button>
+                    <button type="button" class="bg-shadow-preset" data-preset="overhead">Overhead</button>
+                    <button type="button" class="bg-shadow-preset" data-preset="left">Left</button>
+                    <button type="button" class="bg-shadow-preset" data-preset="right">Right</button>
+                  </div>
                   <label class="bg-shadow-opacity">
-                    Offset X
-                    <input type="range" id="batch-shadow-offset-x" min="-30" max="30" value="0" />
-                    <span id="batch-shadow-offset-x-label">0%</span>
+                    Intensity
+                    <input type="range" id="batch-shadow-opacity" min="0" max="100" value="45" />
+                    <span id="batch-shadow-opacity-label">45%</span>
                   </label>
-                  <label class="bg-shadow-opacity">
-                    Offset Y
-                    <input type="range" id="batch-shadow-offset-y" min="-20" max="30" value="0" />
-                    <span id="batch-shadow-offset-y-label">0%</span>
-                  </label>
-                  <label class="bg-shadow-opacity">
-                    Softness
-                    <input type="range" id="batch-shadow-blur" min="5" max="100" value="45" />
-                    <span id="batch-shadow-blur-label">45%</span>
-                  </label>
+                  <div class="bg-shadow-subgroup">
+                    <span class="swatch-group-label">2D adjustment</span>
+                    <label class="bg-shadow-opacity">
+                      Offset X
+                      <input type="range" id="batch-shadow-offset-x" min="-30" max="30" value="0" />
+                      <span id="batch-shadow-offset-x-label">0%</span>
+                    </label>
+                    <label class="bg-shadow-opacity">
+                      Offset Y
+                      <input type="range" id="batch-shadow-offset-y" min="-20" max="30" value="0" />
+                      <span id="batch-shadow-offset-y-label">0%</span>
+                    </label>
+                    <label class="bg-shadow-opacity">
+                      Softness
+                      <input type="range" id="batch-shadow-blur" min="5" max="100" value="45" />
+                      <span id="batch-shadow-blur-label">45%</span>
+                    </label>
+                  </div>
+                  <div id="batch-shadow-3d-controls" class="bg-shadow-subgroup">
+                    <span class="swatch-group-label">3D floor adjustment</span>
+                    <label class="bg-shadow-opacity">
+                      Direction
+                      <input type="range" id="batch-shadow-skew-3d" min="-100" max="100" value="-45" />
+                      <span id="batch-shadow-skew-3d-label">-45%</span>
+                    </label>
+                    <label class="bg-shadow-opacity">
+                      Length
+                      <input type="range" id="batch-shadow-persp-3d" min="5" max="100" value="22" />
+                      <span id="batch-shadow-persp-3d-label">22%</span>
+                    </label>
+                    <label class="bg-shadow-opacity">
+                      Tilt
+                      <input type="range" id="batch-shadow-tilt-3d" min="-100" max="100" value="30" />
+                      <span id="batch-shadow-tilt-3d-label">30%</span>
+                    </label>
+                    <label class="bg-shadow-opacity">
+                      Contact
+                      <input type="range" id="batch-shadow-contact-3d" min="0" max="100" value="60" />
+                      <span id="batch-shadow-contact-3d-label">60%</span>
+                    </label>
+                  </div>
                 </div>
-                <div id="batch-shadow-3d-controls" class="bg-shadow-subgroup">
-                  <span class="swatch-group-label">3D floor adjustment</span>
-                  <label class="bg-shadow-opacity">
-                    Direction
-                    <input type="range" id="batch-shadow-skew-3d" min="-100" max="100" value="-45" />
-                    <span id="batch-shadow-skew-3d-label">-45%</span>
-                  </label>
-                  <label class="bg-shadow-opacity">
-                    Length
-                    <input type="range" id="batch-shadow-persp-3d" min="5" max="100" value="22" />
-                    <span id="batch-shadow-persp-3d-label">22%</span>
-                  </label>
-                  <label class="bg-shadow-opacity">
-                    Tilt
-                    <input type="range" id="batch-shadow-tilt-3d" min="-100" max="100" value="30" />
-                    <span id="batch-shadow-tilt-3d-label">30%</span>
-                  </label>
-                  <label class="bg-shadow-opacity">
-                    Contact
-                    <input type="range" id="batch-shadow-contact-3d" min="0" max="100" value="60" />
-                    <span id="batch-shadow-contact-3d-label">60%</span>
-                  </label>
+
+                <div class="swatch-group">
+                  <span class="swatch-group-label">Size</span>
+                  <select id="batch-size-select" class="size-select"></select>
                 </div>
-              </div>
+                <div id="batch-custom-size-row" class="custom-size-row" hidden>
+                  <label>W <input type="number" id="batch-custom-width" min="1" max="8192" value="2000" /></label>
+                  <span>×</span>
+                  <label>H <input type="number" id="batch-custom-height" min="1" max="8192" value="1500" /></label>
+                </div>
+                <label class="bg-shadow-opacity" id="batch-padding-row" hidden>
+                  Padding
+                  <input type="range" id="batch-padding" min="0" max="50" value="0" />
+                  <span id="batch-padding-label">0%</span>
+                </label>
+                <label class="bg-shadow-opacity">
+                  Brightness
+                  <input type="range" id="batch-brightness" min="-50" max="100" value="0" />
+                  <span id="batch-brightness-label">0%</span>
+                </label>
 
-              <div class="swatch-group">
-                <span class="swatch-group-label">Size</span>
-                <select id="batch-size-select" class="size-select"></select>
+                <label class="batch-name-field">
+                  <span class="swatch-group-label">File name</span>
+                  <input type="text" id="batch-name-template" placeholder="{name}-nobg" spellcheck="false" autocomplete="off" />
+                </label>
+                <p class="bg-editor-hint">
+                  <code>{name}</code> is the original file name and <code>{index}</code>
+                  its position in the batch. Leave empty for the default.
+                </p>
               </div>
-              <div id="batch-custom-size-row" class="custom-size-row" hidden>
-                <label>W <input type="number" id="batch-custom-width" min="1" max="8192" value="2000" /></label>
-                <span>×</span>
-                <label>H <input type="number" id="batch-custom-height" min="1" max="8192" value="1500" /></label>
-              </div>
-              <label class="bg-shadow-opacity" id="batch-padding-row" hidden>
-                Padding
-                <input type="range" id="batch-padding" min="0" max="50" value="0" />
-                <span id="batch-padding-label">0%</span>
-              </label>
-              <label class="bg-shadow-opacity">
-                Brightness
-                <input type="range" id="batch-brightness" min="-50" max="100" value="0" />
-                <span id="batch-brightness-label">0%</span>
-              </label>
-
-              <label class="batch-name-field">
-                <span class="swatch-group-label">File name</span>
-                <input type="text" id="batch-name-template" placeholder="{name}-nobg" spellcheck="false" autocomplete="off" />
-              </label>
-              <p class="bg-editor-hint">
-                <code>{name}</code> is the original file name and <code>{index}</code>
-                its position in the batch. Leave empty for the default.
-              </p>
-            </div>
-          </details>
-
-          <div id="batch-dropzone" class="dropzone">
-            <div class="dropzone-inner">
-              <span class="dropzone-icon" aria-hidden="true">⬆</span>
-              <p>Drag &amp; drop images or a folder here</p>
-              <p class="dropzone-sub">or</p>
-              <div class="dropzone-buttons">
-                <button id="batch-pick-files-btn" class="btn btn-secondary" type="button">Choose images…</button>
-                <button id="batch-pick-folder-btn" class="btn btn-secondary" type="button">Choose a folder…</button>
-              </div>
-            </div>
+            </aside>
           </div>
 
           <div id="batch-result" class="result" hidden>

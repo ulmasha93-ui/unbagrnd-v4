@@ -177,6 +177,7 @@ const bgOverlayList = $("bg-overlay-list");
 // ---- Batch mode ----
 const batchOptionsEl = $("batch-options");
 const batchPreviewPickBtn = $("batch-preview-pick-btn");
+const batchSetupEl = $("batch-setup");
 const batchPreviewStage = $("batch-preview-stage");
 const batchPreviewImg = $("batch-preview-img");
 const batchPreviewLoading = $("batch-preview-loading");
@@ -2269,6 +2270,7 @@ batchResetBtn.addEventListener("click", () => {
   batch = null;
   batchResult.hidden = true;
   setBatchSetupVisible(true);
+  setBatchPreviewVisible(batchPreviewLoaded);
   batchFileList.innerHTML = "";
 });
 
@@ -2280,10 +2282,20 @@ batchRevealBtn.addEventListener("click", () => {
 
 // ---- Batch options (background, shadow, file name) ----
 
-/** The options card and drop zone are shown together, and hidden once a run starts. */
+/**
+ * The drop zone (left) and the settings column (right) are shown together and
+ * hidden once a run starts. The settings column stays usable on its own so the
+ * sample photo can be inspected while the options are tweaked.
+ */
 function setBatchSetupVisible(visible) {
-  batchDropzone.hidden = !visible;
+  batchSetupEl.hidden = !visible;
   batchOptionsEl.hidden = !visible;
+}
+
+/** Once a sample photo is picked, its preview replaces the drop zone. */
+function setBatchPreviewVisible(visible) {
+  batchPreviewStage.hidden = !visible;
+  batchDropzone.hidden = visible;
 }
 
 /** The default file name changes from `-nobg` to `-bg` once a background or shadow is applied. */
@@ -2790,7 +2802,9 @@ function activeDropzone() {
   // so both the zone and its panel have to be visible.
   return (
     dropzones.find(
-      (zone) => !zone.el.hidden && !zone.el.closest('[role="tabpanel"]').hidden,
+      (zone) =>
+        (!zone.el.hidden || (zone.el === batchDropzone && !batchPreviewStage.hidden)) &&
+        !zone.el.closest('[role="tabpanel"]').hidden,
     ) ?? null
   );
 }
@@ -2801,15 +2815,21 @@ async function setupDragAndDrop() {
     const payload = event.payload;
     if (payload.type === "enter" || payload.type === "over") {
       const zone = activeDropzone();
-      for (const z of dropzones) z.highlight(z === zone);
+      for (const z of dropzones) z.highlight(z === zone && !z.el.hidden);
+      batchPreviewStage.classList.toggle(
+        "drag-over",
+        zone?.el === batchDropzone && !batchPreviewStage.hidden,
+      );
     } else if (payload.type === "drop") {
       for (const z of dropzones) z.highlight(false);
+      batchPreviewStage.classList.remove("drag-over");
       const zone = activeDropzone();
       if (zone && !busy) {
         zone.onPaths(payload.paths);
       }
     } else {
       for (const z of dropzones) z.highlight(false);
+      batchPreviewStage.classList.remove("drag-over");
     }
   });
 }
@@ -2963,8 +2983,9 @@ const I18N_RU = {
   "AI models": "AI-модели",
   "Batch options": "Настройки пакета",
   "Background for every image": "Фон для всех фото",
-  "Live preview (applies to whole batch)": "Живой предпросмотр (применится ко всему пакету)",
+  "Batch settings": "Настройки пакета",
   "Choose sample photo": "Выбрать фото для пробы",
+  "Live preview": "Живой предпросмотр",
   "Updating...": "Обновление...",
   "Ready.": "Готово.",
 };
@@ -3046,7 +3067,7 @@ batchPreviewPickBtn.addEventListener("click", async () => {
     filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "gif"] }],
   });
   if (!selected || typeof selected !== "string") return;
-  batchPreviewStage.hidden = false;
+  setBatchPreviewVisible(true);
   batchPreviewLoading.hidden = false;
   batchPreviewImg.classList.add("is-loading");
   try {

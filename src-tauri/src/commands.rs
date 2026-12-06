@@ -414,7 +414,7 @@ pub async fn prepare_batch_preview(
     model_key: Option<String>,
 ) -> Result<String, String> {
     let spec = resolve_model(&app, model_key.as_deref())?;
-    let model_path = ensure_model(&app, spec).await?;
+    let model_path = models::ensure_model(&app, spec).await?;
     let app_for_task = app.clone();
     let cutout = tauri::async_runtime::spawn_blocking(move || -> Result<RgbaImage, String> {
         let original = open_image(&app_for_task, &input_path)?;
