@@ -1210,6 +1210,43 @@ main {
   opacity: 0.6;
 }
 
+.batch-preview-back {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.batch-preview-back:hover {
+  background: var(--surface);
+}
+
+.batch-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.batch-start-btn {
+  min-width: 220px;
+  padding: 11px 22px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.batch-start .bg-editor-hint {
+  margin: 0;
+  text-align: center;
+}
+
 .batch-preview-loading[hidden] {
   display: none;
 }
