@@ -45,6 +45,10 @@ tokio = { version = "1", features = ["rt", "fs", "io-util"] }
 # Encoding before/after previews as data URLs for the frontend, so the
 # webview never needs filesystem or asset-protocol access.
 base64 = "0.23"
+# Text watermark glyphs come from a small subset of DejaVu Sans that is
+# compiled into the binary (see `assets/watermark-font.ttf`), so Russian and
+# other non-Latin stamps render without shipping or downloading a font file.
+ab_glyph = "0.2"
 
 # System-wide CPU/RAM usage shown in the footer.
 sysinfo = "0.33"

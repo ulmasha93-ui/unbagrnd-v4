@@ -1,9 +1,11 @@
 //! On-device watermarks for a finished canvas: a text stamp (with an optional
 //! logo image next to it) or a single logo image, optionally tiled across the
 //! whole picture. Pure pixel work on an RGBA canvas, exactly like the rest of
-//! the compositing in [`crate::background`] - no fonts are downloaded, the
-//! glyphs are a compact built-in bitmap so the app stays offline-only.
+//! the compositing in [`crate::background`] - no network access, the glyphs
+//! come from a small font bundled into the binary (Latin + Cyrillic + the
+//! punctuation a product stamp needs), so the app stays offline-only.
 
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use base64::Engine;
 use image::{Rgba, RgbaImage};
 use serde::Deserialize;
@@ -75,70 +77,113 @@ impl WatermarkSpec {
     }
 }
 
-/// 5x7 bitmap glyphs for the characters a product watermark needs: ASCII
-/// letters, digits and a little punctuation. Each row is one byte, the low
-/// five bits left-to-right.
-const GLYPH_W: usize = 5;
-const GLYPH_H: usize = 7;
+/// The bundled watermark font: DejaVu Sans Bold, subset to Latin + Cyrillic
+/// (+ currency and punctuation) so it is ~58 KB instead of ~700 KB. Compiled
+/// into the binary, so no font file has to ship alongside the app and nothing
+/// is ever downloaded.
+const WATERMARK_FONT: &[u8] = include_bytes!("../assets/watermark-font.ttf");
 
-#[rustfmt::skip]
-fn glyph(c: char) -> Option<[u8; GLYPH_H]> {
-    let g = match c.to_ascii_uppercase() {
-        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
-        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
-        'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
-        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
-        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
-        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111],
-        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
-        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100],
-        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
-        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
-        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
-        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
-        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
-        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
-        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
-        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
-        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
-        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
-        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
-        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        '6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
-        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
-        '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
-        ',' => [0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b00100, 0b01000],
-        ':' => [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000],
-        '-' => [0b00000, 0b00000, 0b00000, 0b01110, 0b00000, 0b00000, 0b00000],
-        '_' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111],
-        '/' => [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
-        '&' => [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101],
-        '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
-        '?' => [0b01110, 0b10001, 0b00001, 0b00110, 0b00100, 0b00000, 0b00100],
-        '*' => [0b00000, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00000],
-        '@' => [0b01110, 0b10001, 0b10111, 0b10101, 0b10111, 0b10000, 0b01110],
-        '#' => [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b00000],
-        '\'' => [0b00100, 0b00100, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000],
-        '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
-        ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
-        ' ' => [0, 0, 0, 0, 0, 0, 0],
-        _ => return None,
-    };
-    Some(g)
+/// Height of a stamp line as a fraction of the requested `height`; the
+/// remaining space is the ascender/descender padding a font needs.
+const TEXT_LINE_RATIO: f32 = 1.34;
+
+/// Renders `text` with the bundled font into a transparent raster `height`
+/// pixels tall. Returns the raster and its ink width, or `None` when the text
+/// is blank.
+fn render_text(text: &str, height: u32, color: [u8; 3], alpha: u8) -> Option<(RgbaImage, u32)> {
+    let text = text.trim_end();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let font = FontRef::try_from_slice(WATERMARK_FONT).ok()?;
+    let px = (height as f32 / TEXT_LINE_RATIO).max(4.0);
+    let scaled = font.as_scaled(PxScale::from(px));
+    let ascent = scaled.ascent();
+    let descent = scaled.descent();
+
+    // Width first, so the raster can be allocated exactly once.
+    let mut width = 0.0f32;
+    let mut prev = None;
+    for ch in text.chars() {
+        let id = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            width += scaled.kern(p, id);
+        }
+        width += scaled.h_advance(id);
+        prev = Some(id);
+    }
+    let w = width.ceil().max(1.0) as u32;
+    let mut img: RgbaImage = RgbaImage::from_pixel(w, height.max(1), Rgba([0, 0, 0, 0]));
+
+    let baseline = ascent + (height as f32 - (ascent - descent)) / 2.0;
+    let mut caret = 0.0f32;
+    let mut prev = None;
+    for ch in text.chars() {
+        let id = scaled.glyph_id(ch);
+        if let Some(p) = prev {
+            caret += scaled.kern(p, id);
+        }
+        if let Some(glyph) = font.outline_glyph(id.with_scale_and_position(
+            PxScale::from(px),
+            ab_glyph::point(caret, baseline),
+        )) {
+            let bounds = glyph.px_bounds();
+            glyph.draw(|gx, gy, coverage| {
+                if coverage <= 0.0 {
+                    return;
+                }
+                let x = bounds.min.x as i64 + gx as i64;
+                let y = bounds.min.y as i64 + gy as i64;
+                if x < 0 || y < 0 || x as u32 >= w || y as u32 >= height {
+                    return;
+                }
+                // Straight alpha over the transparent raster: the glyph's
+                // own coverage times the requested opacity.
+                let a = (coverage * alpha as f32).round().clamp(0.0, 255.0) as u8;
+                if a == 0 {
+                    return;
+                }
+                img.put_pixel(x as u32, y as u32, Rgba([color[0], color[1], color[2], a]));
+            });
+        }
+        caret += scaled.h_advance(id);
+        prev = Some(id);
+    }
+    Some((img, w))
+}
+
+/// Average luminance (0-255) under the `stamp` rectangle placed at `(x, y)`,
+/// used to pick a readable colour for an "auto" watermark.
+fn luminance_under(canvas: &RgbaImage, stamp: &RgbaImage, x: i64, y: i64) -> f32 {
+    let (cw, ch) = canvas.dimensions();
+    let mut sum = 0.0f32;
+    let mut n = 0.0f32;
+    let step_x = (stamp.width() / 64).max(1) as i64;
+    let step_y = (stamp.height() / 64).max(1) as i64;
+    let mut sy = 0i64;
+    while sy < stamp.height() as i64 {
+        let mut sx = 0i64;
+        while sx < stamp.width() as i64 {
+            let px = x + sx;
+            let py = y + sy;
+            if px >= 0 && py >= 0 && (px as u32) < cw && (py as u32) < ch {
+                let p = canvas.get_pixel(px as u32, py as u32);
+                // Unpainted (transparent) canvas areas count as light, since
+                // a transparent PNG opens on a white page in most viewers.
+                let a = p.0[3] as f32 / 255.0;
+                let lum = 0.299 * p.0[0] as f32 + 0.587 * p.0[1] as f32 + 0.114 * p.0[2] as f32;
+                sum += lum * a + 255.0 * (1.0 - a);
+                n += 1.0;
+            }
+            sx += step_x;
+        }
+        sy += step_y;
+    }
+    if n == 0.0 {
+        128.0
+    } else {
+        sum / n
+    }
 }
 
 /// Parses `#rrggbb` into an opaque color, defaulting to white.
@@ -170,8 +215,12 @@ fn decode_image(data_url: &str) -> Option<RgbaImage> {
 
 /// Renders the stamp (logo + text side by side, or just one of them) at
 /// `height` pixels tall, with `alpha` already applied.
-fn render_stamp(spec: &WatermarkSpec, height: u32) -> Option<RgbaImage> {
-    let color = parse_color(spec.color_hex.as_deref());
+fn render_stamp(spec: &WatermarkSpec, height: u32, auto_dark: bool) -> Option<RgbaImage> {
+    let color = if auto_dark {
+        [0, 0, 0]
+    } else {
+        parse_color(spec.color_hex.as_deref())
+    };
     let alpha = ((spec.opacity.min(100) as f32 / 100.0) * 255.0).round() as u8;
 
     let tint = spec.color_hex.as_deref().filter(|h| !h.trim().is_empty());
@@ -202,19 +251,13 @@ fn render_stamp(spec: &WatermarkSpec, height: u32) -> Option<RgbaImage> {
         });
 
     let text = spec.text.trim();
-    let text_glyphs: Vec<[u8; GLYPH_H]> = text.chars().filter_map(glyph).collect();
-    // A 5x7 glyph grid scaled so the cap height fills the requested height.
-    let glyph_scale = (height as f32 / GLYPH_H as f32).max(1.0);
-    let gap = (height as f32 * 0.35).round() as u32;
-    let one = (GLYPH_W as f32 * glyph_scale).round() as u32;
-    let space = (glyph_scale.round() as u32).max(1);
-    let text_w = if text_glyphs.is_empty() {
-        0
-    } else {
-        text_glyphs.len() as u32 * one + (text_glyphs.len() as u32 - 1) * space
+    let (text_img, text_w) = match render_text(text, height, color, alpha) {
+        Some((img, w)) => (Some(img), w),
+        None => (None, 0),
     };
 
     let logo_w = logo.as_ref().map(|l| l.width()).unwrap_or(0);
+    let gap = (height as f32 * 0.35).round() as u32;
     let total_w = match (logo_w, text_w) {
         (0, 0) => return None,
         (0, t) => t,
@@ -227,28 +270,9 @@ fn render_stamp(spec: &WatermarkSpec, height: u32) -> Option<RgbaImage> {
     if let Some(l) = logo {
         image::imageops::overlay(&mut stamp, &l, 0, 0);
     }
-    if text_w > 0 {
-        let mut cursor = logo_w + if logo_w > 0 { gap } else { 0 };
-        for g in &text_glyphs {
-            for (row, bits) in g.iter().enumerate() {
-                for col in 0..GLYPH_W {
-                    if bits & (1 << (GLYPH_W - 1 - col)) == 0 {
-                        continue;
-                    }
-                    let x0 = cursor + (col as f32 * glyph_scale).round() as u32;
-                    let y0 = (row as f32 * glyph_scale).round() as u32;
-                    let x1 = cursor + ((col + 1) as f32 * glyph_scale).round() as u32;
-                    let y1 = ((row + 1) as f32 * glyph_scale).round() as u32;
-                    for y in y0..y1.min(height) {
-                        let x_end = x1.min(total_w);
-                        for x in x0..x_end {
-                            stamp.put_pixel(x, y, Rgba([color[0], color[1], color[2], alpha]));
-                        }
-                    }
-                }
-            }
-            cursor += one + space;
-        }
+    if let Some(t) = text_img {
+        let x = logo_w + if logo_w > 0 { gap } else { 0 };
+        image::imageops::overlay(&mut stamp, &t, x as i64, 0);
     }
     Some(stamp)
 }
@@ -322,7 +346,7 @@ pub fn apply_watermark(canvas: &mut RgbaImage, spec: &WatermarkSpec) {
         return;
     }
     let mut height = ((ch as f32 * spec.size_pct.clamp(1.0, 40.0) / 100.0).round() as u32).max(6);
-    let mut stamp = match render_stamp(spec, height) {
+    let mut stamp = match render_stamp(spec, height, false) {
         Some(stamp) => stamp,
         None => return,
     };
@@ -333,10 +357,34 @@ pub fn apply_watermark(canvas: &mut RgbaImage, spec: &WatermarkSpec) {
     if stamp.width() > available && !spec.tile {
         let scale = available as f32 / stamp.width() as f32;
         height = ((height as f32 * scale).round() as u32).max(6);
-        stamp = match render_stamp(spec, height) {
+        stamp = match render_stamp(spec, height, false) {
             Some(stamp) => stamp,
             None => return,
         };
+    }
+
+    let margin = (cw.min(ch) as f32 * spec.margin_pct.clamp(0.0, 25.0) / 100.0).round() as i64;
+    let (sw, sh) = (stamp.width() as i64, stamp.height() as i64);
+    let place = |sw: i64, sh: i64| -> (i64, i64) {
+        match spec.position.as_str() {
+            "bottom-left" => (margin, ch as i64 - sh - margin),
+            "top-right" => (cw as i64 - sw - margin, margin),
+            "top-left" => (margin, margin),
+            "center" => ((cw as i64 - sw) / 2, (ch as i64 - sh) / 2),
+            _ => (cw as i64 - sw - margin, ch as i64 - sh - margin),
+        }
+    };
+
+    // A white stamp disappears on a white (or transparent-to-white) backdrop.
+    // When the caller left the colour on "auto", pick black instead whenever
+    // the picture underneath is light - the same thing a designer would do.
+    if spec.color_hex.is_none() && !spec.text.trim().is_empty() {
+        let (x, y) = place(sw, sh);
+        if luminance_under(canvas, &stamp, x, y) > 155.0 {
+            if let Some(dark) = render_stamp(spec, height, true) {
+                stamp = dark;
+            }
+        }
     }
 
     if spec.tile {
@@ -355,15 +403,7 @@ pub fn apply_watermark(canvas: &mut RgbaImage, spec: &WatermarkSpec) {
         return;
     }
 
-    let margin = (cw.min(ch) as f32 * spec.margin_pct.clamp(0.0, 25.0) / 100.0).round() as i64;
-    let (sw, sh) = (stamp.width() as i64, stamp.height() as i64);
-    let (x, y) = match spec.position.as_str() {
-        "bottom-left" => (margin, ch as i64 - sh - margin),
-        "top-right" => (cw as i64 - sw - margin, margin),
-        "top-left" => (margin, margin),
-        "center" => ((cw as i64 - sw) / 2, (ch as i64 - sh) / 2),
-        _ => (cw as i64 - sw - margin, ch as i64 - sh - margin),
-    };
+    let (x, y) = place(sw, sh);
     blit(canvas, &stamp, x, y);
 }
 
@@ -373,6 +413,13 @@ mod tests {
 
     fn canvas() -> RgbaImage {
         RgbaImage::from_pixel(200, 100, Rgba([0, 0, 0, 255]))
+    }
+
+    /// Pixels that differ from the (black) canvas by more than a hair.
+    fn painted(img: &RgbaImage) -> usize {
+        img.pixels()
+            .filter(|p| p.0[0] > 10 || p.0[1] > 10 || p.0[2] > 10)
+            .count()
     }
 
     #[test]
@@ -394,6 +441,62 @@ mod tests {
         assert!(changed, "watermark should be visible in the bottom-right corner");
     }
 
+    /// Regression: the old bitmap font only knew Latin, so a Cyrillic text
+    /// silently drew nothing at all (the app "worked" once and then a
+    /// Russian watermark looked broken).
+    #[test]
+    fn cyrillic_text_is_rendered() {
+        for text in ["МОЙ МАГАЗИН", "мой магазин", "© Мой магазин"] {
+            let mut c = canvas();
+            let spec = WatermarkSpec {
+                text: text.into(),
+                opacity: 100,
+                size_pct: 12.0,
+                ..Default::default()
+            };
+            apply_watermark(&mut c, &spec);
+            assert!(painted(&c) > 100, "{text:?} should paint glyph pixels");
+        }
+    }
+
+    #[test]
+    fn latin_and_cyrillic_render_at_comparable_widths() {
+        let font = FontRef::try_from_slice(WATERMARK_FONT).unwrap();
+        let scaled = font.as_scaled(PxScale::from(24.0));
+        let width = |text: &str| -> f32 {
+            text.chars().map(|c| scaled.h_advance(scaled.glyph_id(c))).sum()
+        };
+        assert!(width("МОЙ МАГАЗИН") > 40.0);
+        assert!(width("MY SHOP") > 40.0);
+    }
+
+    /// A white stamp on a light picture is invisible - "auto" colour has to
+    /// flip it to black instead.
+    #[test]
+    fn auto_colour_turns_dark_on_a_light_background() {
+        let mut c = RgbaImage::from_pixel(200, 100, Rgba([255, 255, 255, 255]));
+        let spec = WatermarkSpec { text: "SHOP".into(), opacity: 100, size_pct: 12.0, ..Default::default() };
+        apply_watermark(&mut c, &spec);
+        let dark = c.pixels().filter(|p| p.0[0] < 100).count();
+        assert!(dark > 40, "stamp should be dark on a white canvas, got {dark} px");
+    }
+
+    /// ...while an explicitly chosen colour is respected as-is.
+    #[test]
+    fn explicit_colour_is_not_overridden() {
+        let mut c = RgbaImage::from_pixel(200, 100, Rgba([255, 255, 255, 255]));
+        let spec = WatermarkSpec {
+            text: "SHOP".into(),
+            opacity: 100,
+            size_pct: 12.0,
+            color_hex: Some("#ff0000".into()),
+            ..Default::default()
+        };
+        apply_watermark(&mut c, &spec);
+        let red = c.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 80 && p.0[2] < 80).count();
+        assert!(red > 40, "the chosen red should be used, got {red} px");
+    }
+
     #[test]
     fn tiling_covers_the_whole_canvas() {
         let mut c = canvas();
@@ -404,8 +507,21 @@ mod tests {
             ..Default::default()
         };
         apply_watermark(&mut c, &spec);
-        let painted = c.pixels().filter(|p| p.0[0] > 0).count();
-        assert!(painted > 200, "diagonal tiling should paint many pixels, got {painted}");
+        let count = painted(&c);
+        assert!(count > 200, "diagonal tiling should paint many pixels, got {count}");
+    }
+
+    #[test]
+    fn long_text_is_shrunk_to_fit() {
+        let mut c = RgbaImage::from_pixel(200, 200, Rgba([0, 0, 0, 255]));
+        let spec = WatermarkSpec {
+            text: "ОЧЕНЬ ДЛИННАЯ НАДПИСЬ МАГАЗИНА 2026".into(),
+            opacity: 100,
+            size_pct: 30.0,
+            ..Default::default()
+        };
+        apply_watermark(&mut c, &spec);
+        assert!(painted(&c) > 100);
     }
 
     #[test]
