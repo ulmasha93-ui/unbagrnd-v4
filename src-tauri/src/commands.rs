@@ -20,6 +20,7 @@ use crate::matte::{self, EdgeSpec};
 use crate::models::{self, ModelInfo, ModelSpec};
 use crate::refine::{self, Stroke};
 use crate::settings::{self, Settings};
+use crate::watermark::WatermarkSpec;
 
 /// Preview images sent back to the frontend are capped to this size on
 /// their longest edge so before/after thumbnails stay a few hundred KB
@@ -357,6 +358,7 @@ fn render_edit(
     frame: Option<&FrameSpec>,
     brightness: Option<f32>,
     overlays: Option<&[OverlaySpec]>,
+    watermark: Option<&WatermarkSpec>,
 ) -> RgbaImage {
     let brightened;
     let image = match brightness {
@@ -383,6 +385,10 @@ fn render_edit(
         if !ov.is_empty() {
             background::apply_overlays(&mut out, ov);
         }
+    }
+    // Last, so the stamp sits on top of every layer (including overlays).
+    if let Some(wm) = watermark {
+        watermark::apply_watermark(&mut out, wm);
     }
     out
 }
@@ -444,6 +450,8 @@ pub async fn render_batch_preview(
     shadow: Option<ShadowSpec>,
     frame: Option<FrameSpec>,
     brightness: Option<f32>,
+    overlays: Option<Vec<OverlaySpec>>,
+    watermark: Option<WatermarkSpec>,
 ) -> Result<String, String> {
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
     let frame = frame.map(|f| f.for_preview(PREVIEW_MAX_DIM));
@@ -461,7 +469,8 @@ pub async fn render_batch_preview(
             shadow.as_ref(),
             frame.as_ref(),
             brightness,
-            None,
+            overlays.as_deref(),
+            watermark.as_ref(),
         );
         to_data_url_sized(&DynamicImage::ImageRgba8(composited), PREVIEW_MAX_DIM)
     })
@@ -478,8 +487,12 @@ pub async fn preview_background(
     frame: Option<FrameSpec>,
     brightness: Option<f32>,
     overlays: Option<Vec<OverlaySpec>>,
+    watermark: Option<WatermarkSpec>,
 ) -> Result<String, String> {
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
+    if let Some(wm) = watermark.as_ref() {
+        wm.validate()?;
+    }
     let frame = frame.map(|f| f.for_preview(PREVIEW_MAX_DIM));
     let image = last_session(&app)?.current;
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
@@ -493,6 +506,7 @@ pub async fn preview_background(
             frame.as_ref(),
             brightness,
             overlays.as_deref(),
+            watermark.as_ref(),
         );
         // A crop with lots of padding can grow past the preview cap.
         to_data_url_sized(&DynamicImage::ImageRgba8(composited), PREVIEW_MAX_DIM)
@@ -517,9 +531,13 @@ pub async fn export_background(
     export_format: Option<String>,
     brightness: Option<f32>,
     overlays: Option<Vec<OverlaySpec>>,
+    watermark: Option<WatermarkSpec>,
 ) -> Result<String, String> {
     let format = resolve_export_format(&app, export_format.as_deref())?;
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
+    if let Some(wm) = watermark.as_ref() {
+        wm.validate()?;
+    }
     let (input_path, image) = last_current(&app)?;
     let output_path = output_path_for(&app, &input_path, output_dir.as_deref(), "-bg", &format)?;
 
@@ -531,6 +549,7 @@ pub async fn export_background(
             frame.as_ref(),
             brightness,
             overlays.as_deref(),
+            watermark.as_ref(),
         );
         write_output_for_app(&app, &composited, &output_path, &format)?;
         publish_to_gallery(&app, &output_path, &format);
@@ -561,6 +580,7 @@ pub async fn copy_background_to_clipboard(
     frame: Option<FrameSpec>,
     brightness: Option<f32>,
     overlays: Option<Vec<OverlaySpec>>,
+    watermark: Option<WatermarkSpec>,
 ) -> Result<(), String> {
     let fill = resolve_edit(background_hex.as_deref(), gradient.as_ref(), frame.as_ref())?;
     let (_, image) = last_current(&app)?;
@@ -572,6 +592,7 @@ pub async fn copy_background_to_clipboard(
             frame.as_ref(),
             brightness,
             overlays.as_deref(),
+            watermark.as_ref(),
         ))
     })
     .await
@@ -890,6 +911,10 @@ pub struct BatchOptions {
     pub frame: Option<FrameSpec>,
     /// Brightness adjustment (-100..100, 0 = unchanged).
     pub brightness: Option<f32>,
+    /// Picture-in-picture layers composited on top of every result.
+    pub overlays: Option<Vec<OverlaySpec>>,
+    /// Watermark stamped onto every result.
+    pub watermark: Option<WatermarkSpec>,
     /// Output file name (without extension), with `{name}` replaced by the
     /// source file's name and `{index}` by its 1-based position in the
     /// batch. Empty/`None` means `{name}-nobg` (or `{name}-bg` when a
@@ -945,10 +970,15 @@ pub async fn remove_background_batch(
         options.gradient.as_ref(),
         options.frame.as_ref(),
     )?;
+    if let Some(wm) = options.watermark.as_ref() {
+        wm.validate()?;
+    }
     let compositing = !fill.is_transparent()
         || options.shadow.is_some()
         || options.frame.as_ref().is_some_and(|f| !f.is_identity())
-        || options.brightness.unwrap_or(0.0).abs() > 0.01;
+        || options.brightness.unwrap_or(0.0).abs() > 0.01
+        || options.overlays.as_ref().is_some_and(|o| !o.is_empty())
+        || options.watermark.as_ref().is_some_and(|w| !w.is_empty());
     let template = options
         .name_template
         .as_deref()
@@ -1024,7 +1054,8 @@ pub async fn remove_background_batch(
                                 options.shadow.as_ref(),
                                 options.frame.as_ref(),
                                 options.brightness,
-                                None,
+                                options.overlays.as_deref(),
+                                options.watermark.as_ref(),
                             );
                         }
                         write_output_for_app(&app, &result, &output_path, &format)?;
@@ -1620,4 +1651,51 @@ mod tests {
             .to_rgba8();
         assert_eq!(decoded, image);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Saved presets ("templates")
+// ---------------------------------------------------------------------------
+
+/// Result of [`list_presets`]: the saved presets plus the id of the one that
+/// was applied last (restored at startup).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetsPayload {
+    pub presets: Vec<settings::Preset>,
+    pub last_applied: Option<String>,
+}
+
+#[tauri::command]
+pub async fn list_presets(app: AppHandle) -> Result<PresetsPayload, String> {
+    let (presets, last_applied) = settings::list_presets(&app);
+    Ok(PresetsPayload { presets, last_applied })
+}
+
+/// Saves the current look under `name` (overwriting a preset with the same
+/// name, or the one with `id`). `data` is the frontend's opaque settings blob.
+#[tauri::command]
+pub async fn save_preset(
+    app: AppHandle,
+    id: Option<String>,
+    name: String,
+    data: serde_json::Value,
+) -> Result<PresetsPayload, String> {
+    settings::save_preset(&app, id, &name, data)?;
+    let (presets, last_applied) = settings::list_presets(&app);
+    Ok(PresetsPayload { presets, last_applied })
+}
+
+#[tauri::command]
+pub async fn delete_preset(app: AppHandle, id: String) -> Result<PresetsPayload, String> {
+    let presets = settings::delete_preset(&app, &id)?;
+    let (_, last_applied) = settings::list_presets(&app);
+    Ok(PresetsPayload { presets, last_applied })
+}
+
+/// Marks which preset the UI just applied (or `None` after a manual change),
+/// so the startup restore can bring the same look back.
+#[tauri::command]
+pub async fn set_last_applied_preset(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    settings::set_last_applied_preset(&app, id.as_deref())
 }

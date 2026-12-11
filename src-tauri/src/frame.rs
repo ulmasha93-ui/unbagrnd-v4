@@ -35,6 +35,15 @@ pub struct FrameSpec {
     /// or "bottom" - for ID photos, where the shoulders should run off the
     /// bottom edge. Bottom alignment also drops the bottom padding.
     pub align: Option<String>,
+    /// Per-edge margins around the fitted image, as percentages of the
+    /// output canvas' width/height (0-45). Pushing one edge's margin up and
+    /// its opposite down moves the subject towards that side - the
+    /// "position the photo with an offset from every edge" control.
+    /// Any non-zero inset takes precedence over `align`'s centring.
+    pub inset_left_pct: Option<f32>,
+    pub inset_right_pct: Option<f32>,
+    pub inset_top_pct: Option<f32>,
+    pub inset_bottom_pct: Option<f32>,
 }
 
 impl FrameSpec {
@@ -53,15 +62,45 @@ impl FrameSpec {
             }
             _ => return Err("output width and height must be given together".to_string()),
         }
+        if self.has_insets() && self.width.is_none() {
+            return Err("per-edge insets need a fixed output size".to_string());
+        }
+        for (name, value) in [
+            ("left", self.inset_left_pct),
+            ("right", self.inset_right_pct),
+            ("top", self.inset_top_pct),
+            ("bottom", self.inset_bottom_pct),
+        ] {
+            if let Some(v) = value {
+                if !(0.0..=45.0).contains(&v) || v.is_nan() {
+                    return Err(format!("the {name} inset must be between 0 and 45% (got {v})"));
+                }
+            }
+        }
         match self.align.as_deref() {
             None | Some("center") | Some("bottom") => Ok(()),
             Some(other) => Err(format!("unknown alignment \"{other}\" (expected center or bottom)")),
         }
     }
 
+    /// True if any per-edge margin was set.
+    pub fn has_insets(&self) -> bool {
+        [
+            self.inset_left_pct,
+            self.inset_right_pct,
+            self.inset_top_pct,
+            self.inset_bottom_pct,
+        ]
+        .iter()
+        .any(|v| v.unwrap_or(0.0) > 0.01)
+    }
+
     /// True if applying this spec would return the image unchanged.
     pub fn is_identity(&self) -> bool {
-        !self.crop_to_subject && self.padding_pct <= 0.0 && self.width.is_none()
+        !self.crop_to_subject
+            && self.padding_pct <= 0.0
+            && self.width.is_none()
+            && !self.has_insets()
     }
 
     /// The same framing for a live preview: a fixed output size is scaled
@@ -135,9 +174,28 @@ pub fn apply_frame(image: &RgbaImage, spec: &FrameSpec) -> RgbaImage {
     };
 
     let (rw, rh) = region.dimensions();
-    let scale = (out_w as f32 / rw as f32).min(out_h as f32 / rh as f32);
-    let fit_w = ((rw as f32 * scale).round() as u32).clamp(1, out_w);
-    let fit_h = ((rh as f32 * scale).round() as u32).clamp(1, out_h);
+
+    // Free space left over by the per-edge insets, in output pixels. The
+    // image is fitted into what remains and parked at the inset offsets, so
+    // a bigger left inset pushes the subject towards the right edge.
+    let pct = |v: Option<f32>, side: u32| -> u32 {
+        let raw = (v.unwrap_or(0.0).clamp(0.0, 45.0) / 100.0 * side as f32).round() as u32;
+        raw.min(side.saturating_sub(1))
+    };
+    let (inset_l, inset_r) = (
+        pct(spec.inset_left_pct, out_w),
+        pct(spec.inset_right_pct, out_w),
+    );
+    let (inset_t, inset_b) = (
+        pct(spec.inset_top_pct, out_h),
+        pct(spec.inset_bottom_pct, out_h),
+    );
+    let box_w = out_w.saturating_sub(inset_l + inset_r).max(1);
+    let box_h = out_h.saturating_sub(inset_t + inset_b).max(1);
+
+    let scale = (box_w as f32 / rw as f32).min(box_h as f32 / rh as f32);
+    let fit_w = ((rw as f32 * scale).round() as u32).clamp(1, box_w);
+    let fit_h = ((rh as f32 * scale).round() as u32).clamp(1, box_h);
     let fitted = if (fit_w, fit_h) == (rw, rh) {
         region
     } else {
@@ -145,8 +203,14 @@ pub fn apply_frame(image: &RgbaImage, spec: &FrameSpec) -> RgbaImage {
     };
 
     let mut canvas: RgbaImage = ImageBuffer::from_pixel(out_w, out_h, Rgba([0, 0, 0, 0]));
-    let left = (out_w - fit_w) / 2;
-    let top = if spec.bottom_aligned() { out_h - fit_h } else { (out_h - fit_h) / 2 };
+    // Inside its box the image is centred, unless the spec asks for bottom
+    // alignment (ID photos: shoulders run off the bottom edge).
+    let left = inset_l + (box_w - fit_w) / 2;
+    let top = if spec.bottom_aligned() && !spec.has_insets() {
+        out_h - fit_h
+    } else {
+        inset_t + (box_h - fit_h) / 2
+    };
     imageops::replace(&mut canvas, &fitted, left as i64, top as i64);
     canvas
 }
@@ -256,11 +320,40 @@ mod tests {
             width: Some(40),
             height: Some(80),
             align: Some("bottom".to_string()),
+            ..Default::default()
         };
         let out = apply_frame(&cutout(), &spec);
         assert_eq!(out.dimensions(), (40, 80));
         assert_eq!(out.get_pixel(20, 79).0[3], 255, "subject should touch the bottom edge");
         assert_eq!(out.get_pixel(20, 0).0[3], 0);
+    }
+
+    #[test]
+    fn insets_move_the_subject_towards_the_opposite_edge() {
+        // A big left margin pushes the 20x10 subject to the right.
+        let spec = FrameSpec {
+            crop_to_subject: true,
+            width: Some(100),
+            height: Some(100),
+            inset_left_pct: Some(30.0),
+            ..Default::default()
+        };
+        let out = apply_frame(&cutout(), &spec);
+        assert_eq!(out.dimensions(), (100, 100));
+        // 30px of free space on the left must stay empty.
+        for x in 0..30 {
+            assert_eq!(out.get_pixel(x, 50).0[3], 0, "left inset should stay empty (x={x})");
+        }
+        // The subject still fits inside what remains and is centred there.
+        let painted: Vec<u32> = (0..100).filter(|x| out.get_pixel(*x, 50).0[3] > 0).collect();
+        assert!(!painted.is_empty());
+        assert!(*painted.first().unwrap() >= 30);
+    }
+
+    #[test]
+    fn insets_need_a_fixed_size() {
+        let spec = FrameSpec { padding_pct: 5.0, inset_left_pct: Some(10.0), ..Default::default() };
+        assert!(spec.validate().is_err());
     }
 
     #[test]

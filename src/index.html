@@ -20,6 +20,17 @@
         <button id="settings-btn" class="btn-icon" type="button" aria-label="Settings" title="Settings">⚙</button>
       </header>
 
+      <section class="preset-bar" aria-label="Saved presets">
+        <span class="preset-bar-label">Presets</span>
+        <select id="preset-select" class="preset-select">
+          <option value="">— none —</option>
+        </select>
+        <button id="preset-apply-btn" class="btn btn-secondary btn-sm" type="button" disabled>Apply</button>
+        <button id="preset-save-btn" class="btn btn-secondary btn-sm" type="button" title="Save the current look as a preset">Save as…</button>
+        <button id="preset-delete-btn" class="btn btn-link btn-sm" type="button" disabled>Delete</button>
+        <span id="preset-hint" class="preset-hint"></span>
+      </section>
+
       <section class="model-bar">
         <div class="model-bar-row">
           <label class="model-bar-label" for="model-select">Model</label>
@@ -228,11 +239,117 @@
                   <input type="range" id="batch-padding" min="0" max="50" value="0" />
                   <span id="batch-padding-label">0%</span>
                 </label>
+                <div class="bg-shadow-subgroup">
+                  <span class="swatch-group-label">Position on the canvas</span>
+                  <label class="bg-shadow-opacity">
+                    From top
+                    <input type="range" id="batch-inset-top" min="0" max="45" value="0" />
+                    <span id="batch-inset-top-label">0%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    From bottom
+                    <input type="range" id="batch-inset-bottom" min="0" max="45" value="0" />
+                    <span id="batch-inset-bottom-label">0%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    From left
+                    <input type="range" id="batch-inset-left" min="0" max="45" value="0" />
+                    <span id="batch-inset-left-label">0%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    From right
+                    <input type="range" id="batch-inset-right" min="0" max="45" value="0" />
+                    <span id="batch-inset-right-label">0%</span>
+                  </label>
+                  <div class="bg-inset-presets" id="batch-inset-presets">
+                    <button type="button" class="bg-shadow-preset active" data-inset="center">Centre</button>
+                    <button type="button" class="bg-shadow-preset" data-inset="top">Top</button>
+                    <button type="button" class="bg-shadow-preset" data-inset="bottom">Bottom</button>
+                    <button type="button" class="bg-shadow-preset" data-inset="left">Left</button>
+                    <button type="button" class="bg-shadow-preset" data-inset="right">Right</button>
+                  </div>
+                </div>
                 <label class="bg-shadow-opacity">
                   Brightness
                   <input type="range" id="batch-brightness" min="-50" max="100" value="0" />
                   <span id="batch-brightness-label">0%</span>
                 </label>
+
+                <div class="bg-editor-divider"></div>
+
+                <h3 class="batch-options-subtitle">Picture-in-Picture (Layers)</h3>
+                <p class="bg-editor-hint">
+                  Transparent PNGs composited on top of every photo in the batch,
+                  at the same relative position and size.
+                </p>
+                <input type="file" id="batch-overlay-file-input" accept="image/png,image/webp,image/*" multiple hidden />
+                <button type="button" id="batch-overlay-add-btn" class="secondary-btn batch-full-btn">
+                  + Add transparent photo
+                </button>
+                <div id="batch-overlay-list" class="bg-overlay-list"></div>
+
+                <div class="bg-editor-divider"></div>
+
+                <h3 class="batch-options-subtitle">Watermark</h3>
+                <label class="bg-shadow-toggle">
+                  <input type="checkbox" id="batch-watermark-enable" />
+                  Add a watermark
+                </label>
+                <div id="batch-watermark-controls" class="bg-watermark-controls" hidden>
+                  <label class="batch-name-field">
+                    <span class="swatch-group-label">Text</span>
+                    <input type="text" id="batch-watermark-text" placeholder="© My shop" spellcheck="false" autocomplete="off" maxlength="64" />
+                  </label>
+                  <div class="bg-watermark-logo-row">
+                    <input type="file" id="batch-watermark-file-input" accept="image/png,image/webp,image/*" hidden />
+                    <button type="button" id="batch-watermark-logo-btn" class="secondary-btn">+ Logo (PNG)</button>
+                    <button type="button" id="batch-watermark-logo-clear" class="btn btn-link" hidden>Remove logo</button>
+                  </div>
+                  <div id="batch-watermark-logo-preview" class="bg-watermark-logo-preview" hidden>
+                    <img id="batch-watermark-logo-img" alt="" />
+                  </div>
+                  <label class="bg-shadow-opacity">
+                    Opacity
+                    <input type="range" id="batch-watermark-opacity" min="5" max="100" value="40" />
+                    <span id="batch-watermark-opacity-label">40%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Size
+                    <input type="range" id="batch-watermark-size" min="1" max="30" value="6" />
+                    <span id="batch-watermark-size-label">6%</span>
+                  </label>
+                  <label class="bg-shadow-opacity">
+                    Margin
+                    <input type="range" id="batch-watermark-margin" min="0" max="20" value="3" />
+                    <span id="batch-watermark-margin-label">3%</span>
+                  </label>
+                  <div class="swatch-group">
+                    <span class="swatch-group-label">Position</span>
+                    <div class="bg-inset-presets" id="batch-watermark-positions">
+                      <button type="button" class="bg-shadow-preset" data-position="top-left">↖</button>
+                      <button type="button" class="bg-shadow-preset" data-position="top-right">↗</button>
+                      <button type="button" class="bg-shadow-preset" data-position="center">⊙</button>
+                      <button type="button" class="bg-shadow-preset active" data-position="bottom-left">↙</button>
+                      <button type="button" class="bg-shadow-preset" data-position="bottom-right">↘</button>
+                    </div>
+                  </div>
+                  <div class="swatch-group">
+                    <span class="swatch-group-label">Colour</span>
+                    <div class="bg-watermark-color-row">
+                      <input type="color" id="batch-watermark-color" value="#ffffff" />
+                      <button type="button" class="btn btn-link" id="batch-watermark-color-auto">Auto (white)</button>
+                    </div>
+                  </div>
+                  <label class="bg-shadow-toggle">
+                    <input type="checkbox" id="batch-watermark-tile" />
+                    Tile across the whole photo
+                  </label>
+                  <label class="bg-shadow-opacity" id="batch-watermark-angle-row" hidden>
+                    Tile angle
+                    <input type="range" id="batch-watermark-angle" min="-45" max="45" value="-20" />
+                    <span id="batch-watermark-angle-label">-20°</span>
+                  </label>
+                </div>
 
                 <label class="batch-name-field">
                   <span class="swatch-group-label">File name</span>
@@ -462,6 +579,42 @@
 
             <div class="bg-editor-divider"></div>
 
+            <h3>Position on the canvas</h3>
+            <p class="bg-editor-hint">
+              Margins from each edge, as a percentage of the output size. Raise
+              one side and the subject shifts towards the opposite edge — the
+              preview above updates live.
+            </p>
+            <label class="bg-shadow-opacity">
+              From top
+              <input type="range" id="bg-inset-top" min="0" max="45" value="0" />
+              <span id="bg-inset-top-label">0%</span>
+            </label>
+            <label class="bg-shadow-opacity">
+              From bottom
+              <input type="range" id="bg-inset-bottom" min="0" max="45" value="0" />
+              <span id="bg-inset-bottom-label">0%</span>
+            </label>
+            <label class="bg-shadow-opacity">
+              From left
+              <input type="range" id="bg-inset-left" min="0" max="45" value="0" />
+              <span id="bg-inset-left-label">0%</span>
+            </label>
+            <label class="bg-shadow-opacity">
+              From right
+              <input type="range" id="bg-inset-right" min="0" max="45" value="0" />
+              <span id="bg-inset-right-label">0%</span>
+            </label>
+            <div class="bg-inset-presets" id="bg-inset-presets">
+              <button type="button" class="bg-shadow-preset active" data-inset="center">Centre</button>
+              <button type="button" class="bg-shadow-preset" data-inset="top">Top</button>
+              <button type="button" class="bg-shadow-preset" data-inset="bottom">Bottom</button>
+              <button type="button" class="bg-shadow-preset" data-inset="left">Left</button>
+              <button type="button" class="bg-shadow-preset" data-inset="right">Right</button>
+            </div>
+
+            <div class="bg-editor-divider"></div>
+
             <h3>Brightness</h3>
             <label class="bg-shadow-opacity">
               Lighten
@@ -480,6 +633,73 @@
               + Add transparent photo
             </button>
             <div id="bg-overlay-list" class="bg-overlay-list"></div>
+
+            <div class="bg-editor-divider"></div>
+
+            <h3>Watermark</h3>
+            <p class="bg-editor-hint">
+              Protects your photos with a text stamp or your own logo. Applied
+              last, on top of everything else.
+            </p>
+            <label class="bg-shadow-toggle">
+              <input type="checkbox" id="bg-watermark-enable" />
+              Add a watermark
+            </label>
+            <div id="bg-watermark-controls" class="bg-watermark-controls" hidden>
+              <label class="batch-name-field">
+                <span class="swatch-group-label">Text</span>
+                <input type="text" id="bg-watermark-text" placeholder="© My shop" spellcheck="false" autocomplete="off" maxlength="64" />
+              </label>
+              <div class="bg-watermark-logo-row">
+                <input type="file" id="bg-watermark-file-input" accept="image/png,image/webp,image/*" hidden />
+                <button type="button" id="bg-watermark-logo-btn" class="secondary-btn">+ Logo (PNG)</button>
+                <button type="button" id="bg-watermark-logo-clear" class="btn btn-link" hidden>Remove logo</button>
+              </div>
+              <div id="bg-watermark-logo-preview" class="bg-watermark-logo-preview" hidden>
+                <img id="bg-watermark-logo-img" alt="" />
+              </div>
+              <label class="bg-shadow-opacity">
+                Opacity
+                <input type="range" id="bg-watermark-opacity" min="5" max="100" value="40" />
+                <span id="bg-watermark-opacity-label">40%</span>
+              </label>
+              <label class="bg-shadow-opacity">
+                Size
+                <input type="range" id="bg-watermark-size" min="1" max="30" value="6" />
+                <span id="bg-watermark-size-label">6%</span>
+              </label>
+              <label class="bg-shadow-opacity">
+                Margin
+                <input type="range" id="bg-watermark-margin" min="0" max="20" value="3" />
+                <span id="bg-watermark-margin-label">3%</span>
+              </label>
+              <div class="swatch-group">
+                <span class="swatch-group-label">Position</span>
+                <div class="bg-inset-presets" id="bg-watermark-positions">
+                  <button type="button" class="bg-shadow-preset" data-position="top-left">↖</button>
+                  <button type="button" class="bg-shadow-preset" data-position="top-right">↗</button>
+                  <button type="button" class="bg-shadow-preset" data-position="center">⊙</button>
+                  <button type="button" class="bg-shadow-preset active" data-position="bottom-left">↙</button>
+                  <button type="button" class="bg-shadow-preset" data-position="bottom-right">↘</button>
+                </div>
+              </div>
+              <div class="swatch-group">
+                <span class="swatch-group-label">Colour</span>
+                <div class="bg-watermark-color-row">
+                  <input type="color" id="bg-watermark-color" value="#ffffff" />
+                  <button type="button" class="btn btn-link" id="bg-watermark-color-auto">Auto (white)</button>
+                </div>
+              </div>
+              <label class="bg-shadow-toggle">
+                <input type="checkbox" id="bg-watermark-tile" />
+                Tile across the whole photo
+              </label>
+              <label class="bg-shadow-opacity" id="bg-watermark-angle-row" hidden>
+                Tile angle
+                <input type="range" id="bg-watermark-angle" min="-45" max="45" value="-20" />
+                <span id="bg-watermark-angle-label">-20°</span>
+              </label>
+            </div>
 
             <div class="bg-editor-divider"></div>
 
@@ -559,6 +779,34 @@
               </div>
             </div>
           </aside>
+        </div>
+      </div>
+    </div>
+
+    <div id="preset-dialog-overlay" class="settings-overlay" hidden>
+      <div class="settings-modal preset-modal" role="dialog" aria-modal="true" aria-labelledby="preset-dialog-title">
+        <div class="settings-header">
+          <h2 id="preset-dialog-title">Save preset</h2>
+          <button id="preset-dialog-close" class="btn-icon" type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="settings-body">
+          <p class="settings-hint">
+            Every setting from the background editor and the batch panel is
+            stored: background, shadow, size, margins, brightness, picture-in-picture
+            layers and the watermark.
+          </p>
+          <div class="settings-row">
+            <span>Name</span>
+            <input type="text" id="preset-name-input" class="preset-name-input" placeholder="For example: Marketplace 3:4" maxlength="60" />
+          </div>
+          <label class="bg-shadow-toggle" style="margin-top: 10px;">
+            <input type="checkbox" id="preset-overwrite" checked />
+            Overwrite a preset with the same name
+          </label>
+          <div class="preset-dialog-actions">
+            <button id="preset-dialog-cancel" class="btn btn-secondary" type="button">Cancel</button>
+            <button id="preset-dialog-save" class="btn btn-primary" type="button">Save preset</button>
+          </div>
         </div>
       </div>
     </div>

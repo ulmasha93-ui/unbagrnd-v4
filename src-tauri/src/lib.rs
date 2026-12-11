@@ -8,6 +8,7 @@ mod matte;
 mod models;
 mod refine;
 mod settings;
+mod watermark;
 mod system_usage;
 
 use commands::{BatchCancelState, BatchPreviewState, LastResultState};
@@ -38,6 +39,10 @@ pub fn run() {
             commands::set_theme,
             commands::set_export_format,
             commands::set_webp_quality,
+            commands::list_presets,
+            commands::save_preset,
+            commands::delete_preset,
+            commands::set_last_applied_preset,
             commands::download_model,
             commands::clear_model,
             commands::clear_all_models,

@@ -132,3 +132,138 @@ pub async fn set_webp_quality(app: &AppHandle, quality: u8) -> Result<Settings, 
     save(app, &settings).await?;
     Ok(settings)
 }
+
+// ---------------------------------------------------------------------------
+// Saved presets ("templates")
+// ---------------------------------------------------------------------------
+
+/// One named set of look settings, stored so the user can jump back to it
+/// after resetting the app. `data` is the frontend's own JSON blob (batch
+/// options, shadow, overlays, watermark...) stored verbatim: the Rust side
+/// never interprets it, it only persists and hands it back.
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    /// Stable identifier, generated here.
+    pub id: String,
+    pub name: String,
+    /// Unix milliseconds, for sorting newest first in the UI.
+    #[serde(default)]
+    pub created_at: u64,
+    /// Opaque look settings (see the module comment).
+    #[serde(default)]
+    pub data: serde_json::Value,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct PresetFile {
+    #[serde(default)]
+    presets: Vec<Preset>,
+    /// The preset last applied, restored at startup so a crash or reset
+    /// doesn't lose the look the user settled on.
+    #[serde(default)]
+    last_applied: Option<String>,
+}
+
+fn presets_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("could not resolve the app data directory: {e}"))?;
+    Ok(dir.join("presets.json"))
+}
+
+fn load_preset_file(app: &AppHandle) -> PresetFile {
+    let Ok(path) = presets_path(app) else {
+        return PresetFile::default();
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return PresetFile::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_preset_file_sync(app: &AppHandle, file: &PresetFile) -> Result<(), String> {
+    let path = presets_path(app)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("could not create the app data directory: {e}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(file)
+        .map_err(|e| format!("could not serialize presets: {e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| format!("could not write presets: {e}"))?;
+    Ok(())
+}
+
+/// Every saved preset, newest first, plus the id of the last applied one.
+pub fn list_presets(app: &AppHandle) -> (Vec<Preset>, Option<String>) {
+    let file = load_preset_file(app);
+    let mut presets = file.presets;
+    presets.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    (presets, file.last_applied)
+}
+
+/// Saves (or replaces) a preset. A name that already exists is overwritten
+/// rather than duplicated, so "save" twice with the same name updates it.
+pub fn save_preset(
+    app: &AppHandle,
+    id: Option<String>,
+    name: &str,
+    data: serde_json::Value,
+) -> Result<Preset, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("give the preset a name".to_string());
+    }
+    let mut file = load_preset_file(app);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let existing = id
+        .as_deref()
+        .and_then(|id| file.presets.iter().position(|p| p.id == id))
+        .or_else(|| file.presets.iter().position(|p| p.name.eq_ignore_ascii_case(name)));
+
+    let preset = Preset {
+        id: existing
+            .map(|i| file.presets[i].id.clone())
+            .unwrap_or_else(|| format!("p{now}{}", file.presets.len())),
+        name: name.to_string(),
+        created_at: file
+            .presets
+            .get(existing.unwrap_or(usize::MAX))
+            .map(|p| p.created_at)
+            .filter(|t| *t > 0)
+            .unwrap_or(now),
+        data,
+    };
+
+    match existing {
+        Some(i) => file.presets[i] = preset.clone(),
+        None => file.presets.push(preset.clone()),
+    }
+    save_preset_file_sync(app, &file)?;
+    Ok(preset)
+}
+
+pub fn delete_preset(app: &AppHandle, id: &str) -> Result<Vec<Preset>, String> {
+    let mut file = load_preset_file(app);
+    file.presets.retain(|p| p.id != id);
+    if file.last_applied.as_deref() == Some(id) {
+        file.last_applied = None;
+    }
+    save_preset_file_sync(app, &file)?;
+    file.presets.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(file.presets)
+}
+
+/// Remembers which preset was applied last, so the startup restore knows
+/// what to bring back.
+pub fn set_last_applied_preset(app: &AppHandle, id: Option<&str>) -> Result<(), String> {
+    let mut file = load_preset_file(app);
+    file.last_applied = id.map(str::to_string);
+    save_preset_file_sync(app, &file)
+}

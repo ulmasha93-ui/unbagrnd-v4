@@ -169,6 +169,38 @@ const bgCustomSizeRow = $("bg-custom-size-row");
 const bgCustomWidthInput = $("bg-custom-width");
 const bgCustomHeightInput = $("bg-custom-height");
 const bgBrightnessInput = $("bg-brightness");
+const bgInsetTopInput = $("bg-inset-top");
+const bgInsetBottomInput = $("bg-inset-bottom");
+const bgInsetLeftInput = $("bg-inset-left");
+const bgInsetRightInput = $("bg-inset-right");
+const bgInsetLabels = {
+  top: $("bg-inset-top-label"),
+  bottom: $("bg-inset-bottom-label"),
+  left: $("bg-inset-left-label"),
+  right: $("bg-inset-right-label"),
+};
+const bgInsetPresets = $("bg-inset-presets");
+const bgWatermarkEnable = $("bg-watermark-enable");
+const bgWatermarkControls = $("bg-watermark-controls");
+const bgWatermarkText = $("bg-watermark-text");
+const bgWatermarkFileInput = $("bg-watermark-file-input");
+const bgWatermarkLogoBtn = $("bg-watermark-logo-btn");
+const bgWatermarkLogoClear = $("bg-watermark-logo-clear");
+const bgWatermarkLogoPreview = $("bg-watermark-logo-preview");
+const bgWatermarkLogoImg = $("bg-watermark-logo-img");
+const bgWatermarkOpacity = $("bg-watermark-opacity");
+const bgWatermarkOpacityLabel = $("bg-watermark-opacity-label");
+const bgWatermarkSize = $("bg-watermark-size");
+const bgWatermarkSizeLabel = $("bg-watermark-size-label");
+const bgWatermarkMargin = $("bg-watermark-margin");
+const bgWatermarkMarginLabel = $("bg-watermark-margin-label");
+const bgWatermarkPositions = $("bg-watermark-positions");
+const bgWatermarkColor = $("bg-watermark-color");
+const bgWatermarkColorAuto = $("bg-watermark-color-auto");
+const bgWatermarkTile = $("bg-watermark-tile");
+const bgWatermarkAngleRow = $("bg-watermark-angle-row");
+const bgWatermarkAngle = $("bg-watermark-angle");
+const bgWatermarkAngleLabel = $("bg-watermark-angle-label");
 const bgBrightnessLabel = $("bg-brightness-label");
 const bgOverlayFileInput = $("bg-overlay-file-input");
 const bgOverlayAddBtn = $("bg-overlay-add-btn");
@@ -203,6 +235,20 @@ const batchShadowTilt3dLabel = $("batch-shadow-tilt-3d-label");
 const batchShadowContact3dInput = $("batch-shadow-contact-3d");
 const batchShadowContact3dLabel = $("batch-shadow-contact-3d-label");
 const batchNameTemplateInput = $("batch-name-template");
+const batchInsetTopInput = $("batch-inset-top");
+const batchInsetBottomInput = $("batch-inset-bottom");
+const batchInsetLeftInput = $("batch-inset-left");
+const batchInsetRightInput = $("batch-inset-right");
+const batchInsetLabels = {
+  top: $("batch-inset-top-label"),
+  bottom: $("batch-inset-bottom-label"),
+  left: $("batch-inset-left-label"),
+  right: $("batch-inset-right-label"),
+};
+const batchInsetPresets = $("batch-inset-presets");
+const batchOverlayFileInput = $("batch-overlay-file-input");
+const batchOverlayAddBtn = $("batch-overlay-add-btn");
+const batchOverlayList = $("batch-overlay-list");
 const batchSizeSelect = $("batch-size-select");
 const batchCustomSizeRow = $("batch-custom-size-row");
 const batchCustomWidthInput = $("batch-custom-width");
@@ -263,6 +309,30 @@ let bgCustomHeight = 1500;
 let bgBrightness = 0;
 let bgOverlays = []; // { id, name, dataUrl, xPct, yPct, scalePct }[]
 let bgNextOverlayId = 1;
+
+// Position on the output canvas: margins from each edge, in percent.
+let bgInsets = { top: 0, bottom: 0, left: 0, right: 0 };
+
+/** Watermark look, shared shape between single mode and batch. */
+function emptyWatermark() {
+  return {
+    enabled: false,
+    text: "",
+    dataUrl: null,
+    colorHex: null, // null = white
+    opacity: 40,
+    sizePct: 6,
+    marginPct: 3,
+    position: "bottom-left",
+    tile: false,
+    tileAngleDeg: -20,
+  };
+}
+let bgWatermark = emptyWatermark();
+let batchWatermark = emptyWatermark();
+let batchInsets = { top: 0, bottom: 0, left: 0, right: 0 };
+let batchOverlays = []; // { id, name, dataUrl, xPct, yPct, scalePct }[]
+let batchNextOverlayId = 1;
 let bgPreviewDebounceTimer = null;
 let bgPreviewRequestId = 0;
 
@@ -1156,16 +1226,54 @@ function populateSizeSelect(select) {
 }
 
 /** The backend's FrameSpec for a preset plus crop/padding choices, or null for "leave the image as is". */
-function frameSpecFor(preset, crop, paddingPct, customW = null, customH = null) {
+function frameSpecFor(preset, crop, paddingPct, customW = null, customH = null, insets = null) {
   const w = preset.custom ? Math.max(1, Math.min(8192, Math.round(Number(customW) || 2000))) : (preset.w ?? null);
   const h = preset.custom ? Math.max(1, Math.min(8192, Math.round(Number(customH) || 1500))) : (preset.h ?? null);
   if (!crop && paddingPct <= 0 && !w) return null;
+  // Per-edge margins only make sense on a fixed output size; with "Original
+  // size" the canvas is the subject's own bounds, so they are ignored.
+  const inset = w ? (insets && hasInsets(insets) ? insets : null) : null;
   return {
     cropToSubject: crop,
     paddingPct,
     width: w,
     height: h,
-    align: preset.align ?? null,
+    // A free position overrides the preset's own alignment (ID photos).
+    align: inset ? null : preset.align ?? null,
+    insetLeftPct: inset ? clampPct(inset.left) : null,
+    insetRightPct: inset ? clampPct(inset.right) : null,
+    insetTopPct: inset ? clampPct(inset.top) : null,
+    insetBottomPct: inset ? clampPct(inset.bottom) : null,
+  };
+}
+
+/** True if the user gave the photo a position of its own. */
+function hasInsets(insets) {
+  return ["top", "bottom", "left", "right"].some((side) => Number(insets[side] || 0) > 0);
+}
+
+function clampPct(value) {
+  return Math.max(0, Math.min(45, Math.round(Number(value) || 0)));
+}
+
+/**
+ * The backend's WatermarkSpec for a watermark state, or null when it is off
+ * or empty (nothing to draw).
+ */
+function watermarkSpecOrNull(wm) {
+  if (!wm.enabled) return null;
+  const text = (wm.text || "").trim();
+  if (!text && !wm.dataUrl) return null;
+  return {
+    text,
+    dataUrl: wm.dataUrl,
+    colorHex: wm.colorHex,
+    opacity: Math.max(0, Math.min(100, Math.round(Number(wm.opacity)))),
+    sizePct: Math.max(1, Math.min(40, Number(wm.sizePct))),
+    marginPct: Math.max(0, Math.min(25, Number(wm.marginPct))),
+    position: wm.position,
+    tile: Boolean(wm.tile),
+    tileAngleDeg: Number(wm.tileAngleDeg) || 0,
   };
 }
 
@@ -1247,7 +1355,14 @@ bgGradientToInput.addEventListener("input", onGradientControlInput);
 bgGradientAngleInput.addEventListener("input", onGradientControlInput);
 
 function currentFrameSpecOrNull() {
-  return frameSpecFor(findSizePreset(bgSizeKey), bgCropToSubject, bgPaddingPct, bgCustomWidth, bgCustomHeight);
+  return frameSpecFor(
+    findSizePreset(bgSizeKey),
+    bgCropToSubject,
+    bgPaddingPct,
+    bgCustomWidth,
+    bgCustomHeight,
+    bgInsets,
+  );
 }
 
 function renderBgSizeControls() {
@@ -1422,6 +1537,7 @@ function currentBgEditArgs() {
           scalePct: ov.scalePct,
         }))
       : null,
+    watermark: watermarkSpecOrNull(bgWatermark),
   };
 }
 
@@ -2414,6 +2530,7 @@ function batchFrameSpecOrNull() {
     preset.key === "original" ? 0 : Number(batchPaddingInput.value),
     batchCustomWidthInput.value,
     batchCustomHeightInput.value,
+    batchInsets,
   );
 }
 
@@ -2506,6 +2623,15 @@ function readBatchOptions() {
           contact3d: is3d ? Number(batchShadowContact3dInput.value) : null,
         }
       : null,
+    overlays: batchOverlays.length > 0
+      ? batchOverlays.map((ov) => ({
+          dataUrl: ov.dataUrl,
+          xPct: ov.xPct,
+          yPct: ov.yPct,
+          scalePct: ov.scalePct,
+        }))
+      : null,
+    watermark: watermarkSpecOrNull(batchWatermark),
     nameTemplate: batchNameTemplateInput.value.trim() || null,
   };
 }
@@ -2924,6 +3050,9 @@ async function init() {
   populateSizeSelect(batchSizeSelect);
   refreshOutputDirDisplay();
   await setupDragAndDrop();
+  // Saved presets: load the list, and bring the last used look back so the
+  // app reopens exactly as it was left.
+  await refreshPresets(true);
 
   pollResourceUsage();
   setInterval(pollResourceUsage, 2000);
@@ -3046,6 +3175,43 @@ const I18N_RU = {
   "Start batch": "Запустить пакет",
   "Start batch (": "Запустить пакет (",
   "Choose batch": "Выбрать пакет",
+  "Presets": "Шаблоны",
+  "Save as…": "Сохранить как…",
+  "Save as": "Сохранить как",
+  "Apply": "Применить",
+  "Delete": "Удалить",
+  "Save preset": "Сохранить шаблон",
+  "Preset": "Шаблон",
+  "Name": "Название",
+  "Cancel": "Отмена",
+  "Position on the canvas": "Расположение на холсте",
+  "From top": "Сверху",
+  "From bottom": "Снизу",
+  "From left": "Слева",
+  "From right": "Справа",
+  "Centre": "По центру",
+  "Center": "По центру",
+  "Top": "Сверху",
+  "Bottom": "Снизу",
+  "Left": "Слева",
+  "Right": "Справа",
+  "Watermark": "Водяной знак",
+  "Add a watermark": "Добавить водяной знак",
+  "Text": "Текст",
+  "Logo": "Логотип",
+  "Opacity": "Прозрачность",
+  "Size": "Размер",
+  "Margin": "Отступ",
+  "Position": "Положение",
+  "Colour": "Цвет",
+  "Color": "Цвет",
+  "Auto (white)": "Авто (белый)",
+  "Tile across the whole photo": "Размножить по всему фото",
+  "Tile angle": "Угол плитки",
+  "+ Logo (PNG)": "+ Логотип (PNG)",
+  "Remove logo": "Удалить логотип",
+  "Picture-in-Picture (Layers)": "Картинка в картинке (слои)",
+  "+ Add transparent photo": "+ Добавить прозрачное фото",
   "Settings on the right apply to every photo in the batch.":
     "Настройки справа применятся ко всем фото пакета.",
   "Ready.": "Готово.",
@@ -3108,6 +3274,8 @@ async function updateBatchPreview() {
       shadow: opts.shadow,
       frame: opts.frame,
       brightness: opts.brightness,
+      overlays: opts.overlays,
+      watermark: opts.watermark,
     });
     if (requestId !== batchPreviewRequestId) return;
     batchPreviewImg.src = dataUrl;
@@ -3156,4 +3324,734 @@ batchOptionsEl.addEventListener("click", (e) => {
   }
 });
 
+// ---------------------------------------------------------------------
+// Position on the canvas (per-edge margins)
+// ---------------------------------------------------------------------
+
+const INSET_PRESETS = {
+  center: { top: 0, bottom: 0, left: 0, right: 0 },
+  top: { top: 0, bottom: 25, left: 0, right: 0 },
+  bottom: { top: 25, bottom: 0, left: 0, right: 0 },
+  left: { top: 0, bottom: 0, left: 0, right: 25 },
+  right: { top: 0, bottom: 0, left: 25, right: 0 },
+};
+
+/** Mirrors an insets state into the single-mode sliders. */
+function renderBgInsetControls() {
+  bgInsetTopInput.value = String(bgInsets.top);
+  bgInsetBottomInput.value = String(bgInsets.bottom);
+  bgInsetLeftInput.value = String(bgInsets.left);
+  bgInsetRightInput.value = String(bgInsets.right);
+  for (const side of ["top", "bottom", "left", "right"]) {
+    bgInsetLabels[side].textContent = `${bgInsets[side]}%`;
+  }
+  markInsetPreset(bgInsetPresets, bgInsets);
+}
+
+/** Mirrors an insets state into the batch sliders. */
+function renderBatchInsetControls() {
+  batchInsetTopInput.value = String(batchInsets.top);
+  batchInsetBottomInput.value = String(batchInsets.bottom);
+  batchInsetLeftInput.value = String(batchInsets.left);
+  batchInsetRightInput.value = String(batchInsets.right);
+  for (const side of ["top", "bottom", "left", "right"]) {
+    batchInsetLabels[side].textContent = `${batchInsets[side]}%`;
+  }
+  markInsetPreset(batchInsetPresets, batchInsets);
+}
+
+/** Lights up the preset button whose values the sliders currently match. */
+function markInsetPreset(container, insets) {
+  if (!container) return;
+  for (const btn of container.querySelectorAll(".bg-shadow-preset")) {
+    const preset = INSET_PRESETS[btn.dataset.inset];
+    const match =
+      preset &&
+      preset.top === insets.top &&
+      preset.bottom === insets.bottom &&
+      preset.left === insets.left &&
+      preset.right === insets.right;
+    btn.classList.toggle("active", Boolean(match));
+  }
+}
+
+function wireInsets({ inputs, labels, presets, onChange }) {
+  for (const side of ["top", "bottom", "left", "right"]) {
+    inputs[side].addEventListener("input", () => {
+      const value = clampPct(inputs[side].value);
+      labels[side].textContent = `${value}%`;
+      onChange(side, value);
+    });
+  }
+  presets?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-inset]");
+    if (!btn) return;
+    const preset = INSET_PRESETS[btn.dataset.inset];
+    if (!preset) return;
+    onChange(null, null, preset);
+  });
+}
+
+wireInsets({
+  inputs: {
+    top: bgInsetTopInput,
+    bottom: bgInsetBottomInput,
+    left: bgInsetLeftInput,
+    right: bgInsetRightInput,
+  },
+  labels: bgInsetLabels,
+  presets: bgInsetPresets,
+  onChange: (side, value, preset) => {
+    bgInsets = preset ? { ...preset } : { ...bgInsets, [side]: value };
+    renderBgInsetControls();
+    scheduleBgPreviewUpdate();
+  },
+});
+
+wireInsets({
+  inputs: {
+    top: batchInsetTopInput,
+    bottom: batchInsetBottomInput,
+    left: batchInsetLeftInput,
+    right: batchInsetRightInput,
+  },
+  labels: batchInsetLabels,
+  presets: batchInsetPresets,
+  onChange: (side, value, preset) => {
+    batchInsets = preset ? { ...preset } : { ...batchInsets, [side]: value };
+    renderBatchInsetControls();
+    updateBatchNamePlaceholder();
+    scheduleBatchPreviewUpdate();
+  },
+});
+
+// ---------------------------------------------------------------------
+// Watermarks
+// ---------------------------------------------------------------------
+
+const WATERMARK_POSITIONS = ["top-left", "top-right", "center", "bottom-left", "bottom-right"];
+
+/** Element bundle + state accessors for one watermark panel. */
+function watermarkControls(prefix) {
+  const q = (name) => $(`${prefix}-${name}`);
+  return {
+    enable: q("watermark-enable"),
+    controls: q("watermark-controls"),
+    text: q("watermark-text"),
+    fileInput: q("watermark-file-input"),
+    logoBtn: q("watermark-logo-btn"),
+    logoClear: q("watermark-logo-clear"),
+    logoPreview: q("watermark-logo-preview"),
+    logoImg: q("watermark-logo-img"),
+    opacity: q("watermark-opacity"),
+    opacityLabel: q("watermark-opacity-label"),
+    size: q("watermark-size"),
+    sizeLabel: q("watermark-size-label"),
+    margin: q("watermark-margin"),
+    marginLabel: q("watermark-margin-label"),
+    positions: q("watermark-positions"),
+    color: q("watermark-color"),
+    colorAuto: q("watermark-color-auto"),
+    tile: q("watermark-tile"),
+    angleRow: q("watermark-angle-row"),
+    angle: q("watermark-angle"),
+    angleLabel: q("watermark-angle-label"),
+  };
+}
+
+/** Pushes a watermark state into its panel's controls. */
+function renderWatermark(ui, wm) {
+  ui.enable.checked = wm.enabled;
+  ui.controls.hidden = !wm.enabled;
+  ui.text.value = wm.text || "";
+  ui.opacity.value = String(wm.opacity);
+  ui.opacityLabel.textContent = `${wm.opacity}%`;
+  ui.size.value = String(wm.sizePct);
+  ui.sizeLabel.textContent = `${wm.sizePct}%`;
+  ui.margin.value = String(wm.marginPct);
+  ui.marginLabel.textContent = `${wm.marginPct}%`;
+  ui.color.value = wm.colorHex || "#ffffff";
+  ui.tile.checked = Boolean(wm.tile);
+  ui.angleRow.hidden = !wm.tile;
+  ui.angle.value = String(wm.tileAngleDeg);
+  ui.angleLabel.textContent = `${wm.tileAngleDeg}°`;
+  for (const btn of ui.positions.querySelectorAll(".bg-shadow-preset")) {
+    btn.classList.toggle("active", btn.dataset.position === wm.position);
+  }
+  if (wm.dataUrl) {
+    ui.logoImg.src = wm.dataUrl;
+    ui.logoPreview.hidden = false;
+    ui.logoClear.hidden = false;
+  } else {
+    ui.logoImg.removeAttribute("src");
+    ui.logoPreview.hidden = true;
+    ui.logoClear.hidden = true;
+  }
+}
+
+/** Wires one watermark panel to `get()`/`set()` state accessors. */
+function wireWatermark(ui, get, set, onChange) {
+  const commit = () => {
+    renderWatermark(ui, get());
+    onChange();
+  };
+  ui.enable.addEventListener("change", () => {
+    set({ ...get(), enabled: ui.enable.checked });
+    commit();
+  });
+  ui.text.addEventListener("input", () => {
+    set({ ...get(), text: ui.text.value });
+    onChange();
+  });
+  ui.opacity.addEventListener("input", () => {
+    set({ ...get(), opacity: Number(ui.opacity.value) });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.size.addEventListener("input", () => {
+    set({ ...get(), sizePct: Number(ui.size.value) });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.margin.addEventListener("input", () => {
+    set({ ...get(), marginPct: Number(ui.margin.value) });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.positions.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-position]");
+    if (!btn || !WATERMARK_POSITIONS.includes(btn.dataset.position)) return;
+    set({ ...get(), position: btn.dataset.position });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.color.addEventListener("input", () => {
+    set({ ...get(), colorHex: ui.color.value });
+    onChange();
+  });
+  ui.colorAuto.addEventListener("click", () => {
+    set({ ...get(), colorHex: null });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.tile.addEventListener("change", () => {
+    set({ ...get(), tile: ui.tile.checked });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.angle.addEventListener("input", () => {
+    set({ ...get(), tileAngleDeg: Number(ui.angle.value) });
+    renderWatermark(ui, get());
+    onChange();
+  });
+  ui.logoBtn.addEventListener("click", () => {
+    ui.fileInput.value = "";
+    ui.fileInput.click();
+  });
+  ui.fileInput.addEventListener("change", async () => {
+    const file = (ui.fileInput.files || [])[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      set({ ...get(), dataUrl });
+      renderWatermark(ui, get());
+      onChange();
+    } catch (err) {
+      setStatus(`Failed: ${err}`);
+    }
+  });
+  ui.logoClear.addEventListener("click", () => {
+    set({ ...get(), dataUrl: null });
+    renderWatermark(ui, get());
+    onChange();
+  });
+}
+
+const bgWatermarkUI = watermarkControls("bg");
+wireWatermark(
+  bgWatermarkUI,
+  () => bgWatermark,
+  (next) => {
+    bgWatermark = next;
+  },
+  () => {
+    scheduleBgPreviewUpdate();
+  },
+);
+
+const batchWatermarkUI = watermarkControls("batch");
+wireWatermark(
+  batchWatermarkUI,
+  () => batchWatermark,
+  (next) => {
+    batchWatermark = next;
+  },
+  () => {
+    updateBatchNamePlaceholder();
+    scheduleBatchPreviewUpdate();
+  },
+);
+
+renderWatermark(bgWatermarkUI, bgWatermark);
+renderWatermark(batchWatermarkUI, batchWatermark);
+renderBgInsetControls();
+renderBatchInsetControls();
+
+// ---------------------------------------------------------------------
+// Picture-in-picture layers in batch mode
+// ---------------------------------------------------------------------
+
+function renderBatchOverlayList() {
+  batchOverlayList.innerHTML = "";
+  for (const ov of batchOverlays) {
+    const card = document.createElement("div");
+    card.className = "bg-overlay-item";
+    card.innerHTML = `
+      <div class="bg-overlay-header">
+        <span class="bg-overlay-name"></span>
+        <button type="button" class="bg-overlay-remove" aria-label="Remove layer">×</button>
+      </div>
+      <label class="bg-shadow-opacity">
+        X
+        <input type="range" class="ov-x" min="0" max="100" value="${ov.xPct}" />
+        <span class="ov-x-val">${ov.xPct}%</span>
+      </label>
+      <label class="bg-shadow-opacity">
+        Y
+        <input type="range" class="ov-y" min="0" max="100" value="${ov.yPct}" />
+        <span class="ov-y-val">${ov.yPct}%</span>
+      </label>
+      <label class="bg-shadow-opacity">
+        Scale
+        <input type="range" class="ov-scale" min="10" max="120" value="${ov.scalePct}" />
+        <span class="ov-scale-val">${ov.scalePct}%</span>
+      </label>
+    `;
+    // textContent, not innerHTML: a file name is user input.
+    const nameEl = card.querySelector(".bg-overlay-name");
+    nameEl.textContent = ov.name;
+    nameEl.title = ov.name;
+    card.querySelector(".bg-overlay-remove").addEventListener("click", () => {
+      batchOverlays = batchOverlays.filter((item) => item.id !== ov.id);
+      renderBatchOverlayList();
+      updateBatchNamePlaceholder();
+      scheduleBatchPreviewUpdate();
+    });
+    const bind = (selector, valueSelector, key) => {
+      const input = card.querySelector(selector);
+      const label = card.querySelector(valueSelector);
+      input.addEventListener("input", () => {
+        ov[key] = Number(input.value);
+        label.textContent = `${ov[key]}%`;
+        scheduleBatchPreviewUpdate();
+      });
+    };
+    bind(".ov-x", ".ov-x-val", "xPct");
+    bind(".ov-y", ".ov-y-val", "yPct");
+    bind(".ov-scale", ".ov-scale-val", "scalePct");
+    batchOverlayList.appendChild(card);
+  }
+}
+
+batchOverlayAddBtn.addEventListener("click", () => {
+  batchOverlayFileInput.value = "";
+  batchOverlayFileInput.click();
+});
+
+batchOverlayFileInput.addEventListener("change", async () => {
+  const files = Array.from(batchOverlayFileInput.files || []);
+  if (files.length === 0) return;
+  for (const file of files) {
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      batchOverlays.push({
+        id: batchNextOverlayId++,
+        name: file.name,
+        dataUrl,
+        xPct: 50,
+        yPct: 50,
+        scalePct: 50,
+      });
+    } catch (err) {
+      setStatus(`Failed: ${err}`);
+    }
+  }
+  renderBatchOverlayList();
+  updateBatchNamePlaceholder();
+  scheduleBatchPreviewUpdate();
+});
+
+// ---------------------------------------------------------------------
+// Presets ("templates"): save the current look, restore it in one click
+// ---------------------------------------------------------------------
+
+const presetSelect = $("preset-select");
+const presetApplyBtn = $("preset-apply-btn");
+const presetSaveBtn = $("preset-save-btn");
+const presetDeleteBtn = $("preset-delete-btn");
+const presetHint = $("preset-hint");
+const presetDialogOverlay = $("preset-dialog-overlay");
+const presetDialogClose = $("preset-dialog-close");
+const presetDialogCancel = $("preset-dialog-cancel");
+const presetDialogSave = $("preset-dialog-save");
+const presetNameInput = $("preset-name-input");
+const presetOverwrite = $("preset-overwrite");
+
+let presets = [];
+let lastAppliedPresetId = null;
+
+/**
+ * Everything a preset stores. Kept as one flat object so the Rust side can
+ * persist it verbatim without knowing any of these fields.
+ */
+function currentLook() {
+  return {
+    version: 1,
+    mode: document.getElementById("panel-batch").hidden ? "single" : "batch",
+    single: {
+      backgroundHex: bgBackgroundHex,
+      gradient: bgGradient,
+      sizeKey: bgSizeKey,
+      customWidth: bgCustomWidth,
+      customHeight: bgCustomHeight,
+      crop: bgCropToSubject,
+      paddingPct: bgPaddingPct,
+      insets: { ...bgInsets },
+      brightness: bgBrightness,
+      shadowEnabled: bgShadowEnabled,
+      shadowPreset: bgShadowPreset,
+      shadowOpacity: bgShadowOpacity,
+      shadowAngle: bgShadowAngle,
+      shadowDistance: bgShadowDistance,
+      watermark: { ...bgWatermark },
+      overlays: bgOverlays.map((ov) => ({
+        name: ov.name,
+        dataUrl: ov.dataUrl,
+        xPct: ov.xPct,
+        yPct: ov.yPct,
+        scalePct: ov.scalePct,
+      })),
+    },
+    batch: {
+      backgroundHex: batchBackgroundHex,
+      gradient: batchGradient,
+      sizeKey: batchSizeSelect.value,
+      customWidth: batchCustomWidthInput.value,
+      customHeight: batchCustomHeightInput.value,
+      paddingPct: Number(batchPaddingInput.value),
+      insets: { ...batchInsets },
+      brightness: Number(batchBrightnessInput.value),
+      shadowEnabled: batchShadowEnable.checked,
+      shadowPreset: batchShadowPreset,
+      shadowOpacity: Number(batchShadowOpacityInput.value),
+      shadowOffsetX: Number(batchShadowOffsetXInput.value),
+      shadowOffsetY: Number(batchShadowOffsetYInput.value),
+      shadowBlur: Number(batchShadowBlurInput.value),
+      shadowSkew3d: Number(batchShadowSkew3dInput.value),
+      shadowPersp3d: Number(batchShadowPersp3dInput.value),
+      shadowTilt3d: Number(batchShadowTilt3dInput.value),
+      shadowContact3d: Number(batchShadowContact3dInput.value),
+      watermark: { ...batchWatermark },
+      overlays: batchOverlays.map((ov) => ({
+        name: ov.name,
+        dataUrl: ov.dataUrl,
+        xPct: ov.xPct,
+        yPct: ov.yPct,
+        scalePct: ov.scalePct,
+      })),
+    },
+  };
+}
+
+function num(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Restores a saved look into both panels (and the visible preview). */
+function applyLook(look) {
+  if (!look || typeof look !== "object") return;
+  const single = look.single || {};
+  const batchLook = look.batch || {};
+
+  // --- single-image background editor ---
+  bgBackgroundHex = single.backgroundHex ?? null;
+  bgGradient = single.gradient ?? null;
+  if (single.sizeKey) bgSizeKey = single.sizeKey;
+  if (single.customWidth) bgCustomWidth = num(single.customWidth, bgCustomWidth);
+  if (single.customHeight) bgCustomHeight = num(single.customHeight, bgCustomHeight);
+  bgCropToSubject = Boolean(single.crop);
+  bgPaddingPct = num(single.paddingPct, 0);
+  bgInsets = {
+    top: clampPct(single.insets?.top ?? 0),
+    bottom: clampPct(single.insets?.bottom ?? 0),
+    left: clampPct(single.insets?.left ?? 0),
+    right: clampPct(single.insets?.right ?? 0),
+  };
+  bgBrightness = num(single.brightness, 0);
+  bgShadowEnabled = Boolean(single.shadowEnabled);
+  if (single.shadowPreset) bgShadowPreset = single.shadowPreset;
+  bgShadowOpacity = num(single.shadowOpacity, 45);
+  bgShadowAngle = num(single.shadowAngle, 0);
+  bgShadowDistance = num(single.shadowDistance, 8);
+  bgWatermark = { ...emptyWatermark(), ...(single.watermark || {}) };
+  bgOverlays = (single.overlays || []).map((ov, i) => ({
+    id: bgNextOverlayId++ + i,
+    name: ov.name || `layer-${i + 1}.png`,
+    dataUrl: ov.dataUrl,
+    xPct: num(ov.xPct, 50),
+    yPct: num(ov.yPct, 50),
+    scalePct: num(ov.scalePct, 50),
+  }));
+
+  renderBgSizeControls();
+  bgBrightnessInput.value = String(bgBrightness);
+  bgBrightnessLabel.textContent = `${bgBrightness > 0 ? "+" : ""}${bgBrightness}%`;
+  bgShadowEnable.checked = bgShadowEnabled;
+  bgShadowControls.hidden = !bgShadowEnabled;
+  for (const btn of bgShadowPresetsEl.querySelectorAll(".bg-shadow-preset")) {
+    btn.classList.toggle("active", btn.dataset.preset === bgShadowPreset);
+  }
+  bgShadowOpacityInput.value = String(bgShadowOpacity);
+  bgShadowOpacityLabel.textContent = `${bgShadowOpacity}%`;
+  renderBgOverlayList();
+  renderWatermark(bgWatermarkUI, bgWatermark);
+  renderBgInsetControls();
+
+  // --- batch panel ---
+  batchBackgroundHex = batchLook.backgroundHex ?? null;
+  batchGradient = batchLook.gradient ?? null;
+  if (batchLook.sizeKey) batchSizeSelect.value = batchLook.sizeKey;
+  if (batchLook.customWidth) batchCustomWidthInput.value = String(batchLook.customWidth);
+  if (batchLook.customHeight) batchCustomHeightInput.value = String(batchLook.customHeight);
+  batchPaddingInput.value = String(num(batchLook.paddingPct, 0));
+  batchPaddingLabel.textContent = `${batchPaddingInput.value}%`;
+  batchInsets = {
+    top: clampPct(batchLook.insets?.top ?? 0),
+    bottom: clampPct(batchLook.insets?.bottom ?? 0),
+    left: clampPct(batchLook.insets?.left ?? 0),
+    right: clampPct(batchLook.insets?.right ?? 0),
+  };
+  batchBrightnessInput.value = String(num(batchLook.brightness, 0));
+  batchBrightnessLabel.textContent = `${batchBrightnessInput.value}%`;
+  batchShadowEnable.checked = Boolean(batchLook.shadowEnabled);
+  batchShadowControls.hidden = !batchShadowEnable.checked;
+  if (batchLook.shadowPreset) batchShadowPreset = batchLook.shadowPreset;
+  batchShadowOpacityInput.value = String(num(batchLook.shadowOpacity, 45));
+  batchShadowOpacityLabel.textContent = `${batchShadowOpacityInput.value}%`;
+  batchShadowOffsetXInput.value = String(num(batchLook.shadowOffsetX, 0));
+  batchShadowOffsetXLabel.textContent = `${batchShadowOffsetXInput.value}%`;
+  batchShadowOffsetYInput.value = String(num(batchLook.shadowOffsetY, 0));
+  batchShadowOffsetYLabel.textContent = `${batchShadowOffsetYInput.value}%`;
+  batchShadowBlurInput.value = String(num(batchLook.shadowBlur, 45));
+  batchShadowBlurLabel.textContent = `${batchShadowBlurInput.value}%`;
+  batchShadowSkew3dInput.value = String(num(batchLook.shadowSkew3d, -45));
+  batchShadowSkew3dLabel.textContent = `${batchShadowSkew3dInput.value}%`;
+  batchShadowPersp3dInput.value = String(num(batchLook.shadowPersp3d, 22));
+  batchShadowPersp3dLabel.textContent = `${batchShadowPersp3dInput.value}%`;
+  batchShadowTilt3dInput.value = String(num(batchLook.shadowTilt3d, 30));
+  batchShadowTilt3dLabel.textContent = `${batchShadowTilt3dInput.value}%`;
+  batchShadowContact3dInput.value = String(num(batchLook.shadowContact3d, 60));
+  batchShadowContact3dLabel.textContent = `${batchShadowContact3dInput.value}%`;
+  batchWatermark = { ...emptyWatermark(), ...(batchLook.watermark || {}) };
+  batchOverlays = (batchLook.overlays || []).map((ov, i) => ({
+    id: batchNextOverlayId++ + i,
+    name: ov.name || `layer-${i + 1}.png`,
+    dataUrl: ov.dataUrl,
+    xPct: num(ov.xPct, 50),
+    yPct: num(ov.yPct, 50),
+    scalePct: num(ov.scalePct, 50),
+  }));
+
+  renderBatchSwatchSelection(batchBackgroundHex, batchGradient);
+  renderBatchShadowPresetSelection(batchShadowPreset);
+  batchShadow3dControls.hidden = batchShadowPreset !== "floor3d";
+  batchShadowOpacityLabel.textContent = `${batchShadowOpacityInput.value}%`;
+  batchShadowOffsetXLabel.textContent = `${batchShadowOffsetXInput.value}%`;
+  batchShadowOffsetYLabel.textContent = `${batchShadowOffsetYInput.value}%`;
+  batchShadowBlurLabel.textContent = `${batchShadowBlurInput.value}%`;
+  batchShadowSkew3dLabel.textContent = `${batchShadowSkew3dInput.value}%`;
+  batchShadowPersp3dLabel.textContent = `${batchShadowPersp3dInput.value}%`;
+  batchShadowTilt3dLabel.textContent = `${batchShadowTilt3dInput.value}%`;
+  batchShadowContact3dLabel.textContent = `${batchShadowContact3dInput.value}%`;
+  renderBatchInsetControls();
+  renderBatchOverlayList();
+  renderWatermark(batchWatermarkUI, batchWatermark);
+  batchCustomSizeRow.hidden = findSizePreset(batchSizeSelect.value).custom !== true;
+  batchPaddingRow.hidden = findSizePreset(batchSizeSelect.value).key === "original";
+  updateBatchNamePlaceholder();
+
+  // Refresh whichever preview is on screen.
+  if (!bgEditorOverlay.hidden) scheduleBgPreviewUpdate();
+  if (batchPreviewLoaded) scheduleBatchPreviewUpdate();
+}
+
+/** Re-marks the batch swatch row for a restored background. */
+function renderBatchSwatchSelection(hex, gradient) {
+  const buttons = Array.from(batchSwatchesEl.querySelectorAll(".swatch"));
+  for (const btn of buttons) btn.classList.remove("selected");
+  if (!hex && !gradient) {
+    buttons.find((b) => b.classList.contains("transparent-swatch"))?.classList.add("selected");
+    return;
+  }
+  // Swatches are recreated without data attributes, so match on the visual
+  // colour (or the first gradient swatch) instead.
+  const target = gradient
+    ? buttons.find((b) => b.classList.contains("gradient-swatch"))
+    : buttons.find((b) => {
+        const style = (b.style.background || "").toLowerCase();
+        const rgb = hexToRgb(hex);
+        return rgb ? style.includes(rgb) : false;
+      });
+  target?.classList.add("selected");
+}
+
+/** `#rrggbb` -> the `rgb(r, g, b)` form browsers report in inline styles. */
+function hexToRgb(hex) {
+  if (!hex) return null;
+  const clean = String(hex).trim().replace("#", "");
+  if (clean.length !== 6) return null;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if ([r, g, b].some((v) => Number.isNaN(v))) return null;
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function renderBatchShadowPresetSelection(preset) {
+  for (const btn of batchShadowPresetsEl.querySelectorAll(".bg-shadow-preset")) {
+    btn.classList.toggle("active", btn.dataset.preset === preset);
+  }
+}
+
+function renderPresetSelect() {
+  presetSelect.innerHTML = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = presets.length === 0 ? "— нет пресетов —" : "— none —";
+  presetSelect.appendChild(none);
+  for (const preset of presets) {
+    const option = document.createElement("option");
+    option.value = preset.id;
+    option.textContent = preset.name;
+    presetSelect.appendChild(option);
+  }
+  if (lastAppliedPresetId && presets.some((p) => p.id === lastAppliedPresetId)) {
+    presetSelect.value = lastAppliedPresetId;
+  }
+  updatePresetButtons();
+}
+
+function updatePresetButtons() {
+  const has = Boolean(presetSelect.value);
+  presetApplyBtn.disabled = !has;
+  presetDeleteBtn.disabled = !has;
+  const current = presets.find((p) => p.id === presetSelect.value);
+  presetHint.textContent = current
+    ? `Applied: ${current.name}`
+    : presets.length === 0
+      ? "Save your look once, then bring it back with one click."
+      : "";
+}
+
+async function refreshPresets(applyLast = false) {
+  try {
+    const payload = await invoke("list_presets");
+    presets = payload.presets || [];
+    lastAppliedPresetId = payload.lastApplied || null;
+    renderPresetSelect();
+    if (applyLast && lastAppliedPresetId) {
+      const preset = presets.find((p) => p.id === lastAppliedPresetId);
+      if (preset) applyLook(preset.data);
+    }
+  } catch (err) {
+    setStatus(`Failed: ${err}`);
+  }
+}
+
+presetSelect.addEventListener("change", updatePresetButtons);
+
+presetApplyBtn.addEventListener("click", async () => {
+  const preset = presets.find((p) => p.id === presetSelect.value);
+  if (!preset) return;
+  applyLook(preset.data);
+  lastAppliedPresetId = preset.id;
+  updatePresetButtons();
+  showToast(`Preset "${preset.name}" applied`, { kind: "success" });
+  try {
+    await invoke("set_last_applied_preset", { id: preset.id });
+  } catch {
+    // Remembering the last preset is a nicety, not worth an error toast.
+  }
+});
+
+presetDeleteBtn.addEventListener("click", async () => {
+  const id = presetSelect.value;
+  if (!id) return;
+  const preset = presets.find((p) => p.id === id);
+  if (!preset) return;
+  if (!window.confirm(`Delete the preset "${preset.name}"?`)) return;
+  try {
+    const payload = await invoke("delete_preset", { id });
+    presets = payload.presets || [];
+    if (lastAppliedPresetId === id) lastAppliedPresetId = payload.lastApplied || null;
+    renderPresetSelect();
+    showToast(`Preset "${preset.name}" deleted`, { kind: "info" });
+  } catch (err) {
+    setStatus(`Failed: ${err}`);
+  }
+});
+
+function openPresetDialog() {
+  presetNameInput.value = presetSelect.value
+    ? presets.find((p) => p.id === presetSelect.value)?.name || ""
+    : "";
+  presetDialogOverlay.hidden = false;
+  presetNameInput.focus();
+}
+
+function closePresetDialog() {
+  presetDialogOverlay.hidden = true;
+}
+
+presetSaveBtn.addEventListener("click", openPresetDialog);
+presetDialogClose.addEventListener("click", closePresetDialog);
+presetDialogCancel.addEventListener("click", closePresetDialog);
+presetDialogOverlay.addEventListener("click", (e) => {
+  if (e.target === presetDialogOverlay) closePresetDialog();
+});
+
+presetDialogSave.addEventListener("click", async () => {
+  const name = presetNameInput.value.trim();
+  if (!name) {
+    presetNameInput.focus();
+    return;
+  }
+  const existing = presets.find(
+    (p) => p.name.toLowerCase() === name.toLowerCase() && presetOverwrite.checked,
+  );
+  try {
+    const payload = await invoke("save_preset", {
+      id: existing ? existing.id : null,
+      name,
+      data: currentLook(),
+    });
+    presets = payload.presets || [];
+    lastAppliedPresetId = payload.lastApplied || null;
+    closePresetDialog();
+    renderPresetSelect();
+    const saved = presets.find((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (saved) {
+      presetSelect.value = saved.id;
+      lastAppliedPresetId = saved.id;
+      updatePresetButtons();
+      await invoke("set_last_applied_preset", { id: saved.id }).catch(() => {});
+    }
+    showToast(`Preset "${name}" saved`, { kind: "success" });
+  } catch (err) {
+    setStatus(`Failed: ${err}`);
+  }
+});
+
+// Everything is wired up: start the app.
 init();

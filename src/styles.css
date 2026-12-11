@@ -1852,3 +1852,139 @@ kbd {
 .bg-shadow-opacity[hidden] {
   display: none;
 }
+
+/* ------------------------------------------------------------------ */
+/* Presets (saved looks)                                               */
+/* ------------------------------------------------------------------ */
+.preset-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.preset-bar-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.preset-select {
+  flex: 1 1 180px;
+  min-width: 140px;
+  max-width: 320px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+
+.preset-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.preset-modal {
+  max-width: 460px;
+}
+
+.preset-name-input {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+}
+
+.preset-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Position on the canvas + watermark                                  */
+/* ------------------------------------------------------------------ */
+.bg-inset-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.bg-inset-presets .bg-shadow-preset {
+  padding: 6px 2px;
+  font-size: 12px;
+}
+
+.bg-watermark-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.bg-watermark-logo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bg-watermark-logo-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--surface-alt);
+}
+
+.bg-watermark-logo-preview img {
+  max-height: 44px;
+  max-width: 160px;
+  object-fit: contain;
+}
+
+.bg-watermark-logo-preview[hidden] {
+  display: none;
+}
+
+.bg-watermark-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bg-watermark-color-row input[type="color"] {
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+}
+
+.batch-options-subtitle {
+  margin: 0;
+  font-size: 13px;
+}
+
+.batch-full-btn {
+  width: 100%;
+}
