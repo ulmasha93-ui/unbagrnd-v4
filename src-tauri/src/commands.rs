@@ -20,7 +20,7 @@ use crate::matte::{self, EdgeSpec};
 use crate::models::{self, ModelInfo, ModelSpec};
 use crate::refine::{self, Stroke};
 use crate::settings::{self, Settings};
-use crate::watermark::WatermarkSpec;
+use crate::watermark::{self, WatermarkSpec};
 
 /// Preview images sent back to the frontend are capped to this size on
 /// their longest edge so before/after thumbnails stay a few hundred KB
@@ -1375,6 +1375,7 @@ fn decode_image_bytes(bytes: &[u8]) -> Result<DynamicImage, String> {
 /// the lossy resampling a raster resize would need. "webp" is written
 /// lossless, so it preserves the alpha channel exactly like PNG does, just
 /// smaller on disk.
+#[cfg(test)]
 fn write_output(image: &RgbaImage, path: &Path, format: &str) -> Result<(), String> {
     write_output_with_quality(image, path, format, 100)
 }
