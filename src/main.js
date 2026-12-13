@@ -91,6 +91,20 @@ const compareRange = $("compare-range");
 
 // ---- Refine editor ----
 const refineOverlay = $("refine-editor-overlay");
+const refineCanvasStage = $("refine-canvas-stage");
+const refineMarkOverlay = $("refine-mark-overlay");
+const refineToolRow = $("refine-tool-row");
+const refineBrushPanel = $("refine-brush-panel");
+const refineSmartPanel = $("refine-smart-panel");
+const refineSmartHint = $("refine-smart-hint");
+const smartToleranceInput = $("smart-tolerance");
+const smartToleranceLabel = $("smart-tolerance-label");
+const smartGrowInput = $("smart-grow");
+const smartGrowLabel = $("smart-grow-label");
+const smartStatus = $("smart-status");
+const smartClearBtn = $("smart-clear-btn");
+const smartRemoveBtn = $("smart-remove-btn");
+const smartFillRow = $("smart-fill-row");
 const refineCanvas = $("refine-canvas");
 const refineLoading = $("refine-loading");
 const refineDoneBtn = $("refine-done-btn");
@@ -281,6 +295,23 @@ let models = []; // ModelInfo[] from the backend
 let selectedModelKey = null;
 let exportFormat = "png"; // "png" | "webp" | "svg"
 const activeProgress = {}; // key -> { downloaded, total } for in-flight downloads
+
+/**
+ * Backend model names/descriptions are English. Rather than duplicating them
+ * in the HTML dictionary, keep a small table keyed by the model's stable key.
+ */
+const MODEL_RU = {
+  "isnet-general-use": { name: "IS-Net — универсальная", description: "Универсальное вырезание объекта: товары, люди, животные." },
+  "isnet-anime": { name: "IS-Net — аниме", description: "Для персонажей и рисунков в стиле аниме." },
+  "u2net": { name: "U²-Net — универсальная", description: "Классическая модель вырезания, работает быстро." },
+  "u2netp": { name: "U²-Net — облегчённая", description: "Меньше и быстрее, но край чуть грубее." },
+  "u2net-human-seg": { name: "U²-Net — люди", description: "Только люди: волосы, одежда, силуэт." },
+  "u2net-cloth-seg": { name: "U²-Net — одежда", description: "Одежда по частям: верх, низ, платье." },
+  "silueta": { name: "Silueta", description: "Лёгкая модель, близкая к U²-Net по качеству." },
+  "birefnet-general": { name: "BiRefNet — универсальная", description: "Самое точное вырезание, включая волосы и полупрозрачные края. Требует больше памяти." },
+  "birefnet-portrait": { name: "BiRefNet — портрет", description: "Лучший выбор для людей и портретов." },
+  "birefnet-massive": { name: "BiRefNet — повышенная точность", description: "Максимальное качество края, самый требовательный к памяти." },
+};
 const downloadPromises = new Map(); // key -> in-flight download promise (dedupe)
 let lastSingleOutputPath = null;
 let lastBatchOutputDir = null;
@@ -360,6 +391,15 @@ let refineLastPoint = null;
 let refinePreviewDebounceTimer = null;
 let refinePreviewRequestId = 0;
 let refineLocked = false; // true while an apply/undo/redo request is in flight
+// --- Smart object removal (the "Remove object" tool) -------------------
+let refineTool = "brush"; // "brush" | "smart"
+let smartStrokes = []; // committed red marks, normalized coords: [{points:[{x,y}]}]
+let smartCurrentStroke = null; // the mark being dragged right now
+let smartFillMode = "transparent"; // "transparent" | "fill"
+let smartPreviewRequestId = 0;
+let smartPreviewTimer = null;
+let smartFound = false; // a preview landed, so "Remove" is allowed
+let smartDrawing = false;
 // Edge sliders, in the sliders' own integer units (each is 0.1% of the
 // image's longer side - see `currentEdgeSpec`). Non-zero means an edge
 // adjustment is previewed on the canvas but not yet applied.
@@ -381,7 +421,15 @@ let batchPreviewLoaded = false;
 let batchPreviewDebounceTimer = null;
 let batchPreviewRequestId = 0;
 
+const COLOR_NAMES_RU = {
+  "#ffffff": "Белый", "#000000": "Чёрный",
+  "#dbeafe": "Светло-голубой", "#fbe4ea": "Светло-розовый",
+  "#fbe8d3": "Светло-персиковый", "#fdf6e3": "Сливочный",
+  "#f3f4f6": "Светло-серый", "#e5e7eb": "Серый",
+};
+
 function setStatus(text) {
+  text = t(text);
   statusLine.textContent = text;
   // The status line sits at the bottom of the page - off-screen on a phone
   // and hidden under the editors - so a failure is also raised as a toast.
@@ -416,6 +464,8 @@ function armToast(el, duration) {
  */
 function showToast(message, { kind = "success", actionLabel = null, onAction = null, duration = null } = {}) {
   if (!toastRegion) return;
+  message = t(message);
+  actionLabel = actionLabel ? t(actionLabel) : actionLabel;
   const ms = duration ?? TOAST_MS[kind] ?? TOAST_MS.success;
 
   for (const existing of toastRegion.children) {
@@ -532,7 +582,8 @@ function populateModelSelect() {
   for (const m of models) {
     const opt = document.createElement("option");
     opt.value = m.key;
-    opt.textContent = m.downloaded ? m.displayName : `${m.displayName} (${formatBytes(m.sizeBytes)})`;
+    const shownName = MODEL_RU[m.key]?.name ?? m.displayName;
+    opt.textContent = m.downloaded ? shownName : `${shownName} (${formatBytes(m.sizeBytes)})`;
     modelSelect.appendChild(opt);
   }
   if (selectedModelKey) modelSelect.value = selectedModelKey;
@@ -541,7 +592,7 @@ function populateModelSelect() {
 function renderModelBar() {
   const info = findModel(selectedModelKey);
   if (!info) return;
-  modelDesc.textContent = info.description;
+  modelDesc.textContent = MODEL_RU[info.key]?.description ?? info.description;
 
   const progress = activeProgress[selectedModelKey];
   if (progress) {
@@ -580,7 +631,7 @@ function renderSettingsModelList() {
 
     const nameEl = document.createElement("div");
     nameEl.className = "settings-model-name";
-    nameEl.textContent = m.displayName;
+    nameEl.textContent = MODEL_RU[m.key]?.name ?? m.displayName;
     if (isSelected) {
       const badge = document.createElement("span");
       badge.className = "model-current-badge";
@@ -634,7 +685,7 @@ function renderSettingsModelList() {
         clearBtn.textContent = "Clear";
         if (isSelected) {
           clearBtn.disabled = true;
-          clearBtn.title = "Can't clear the model currently in use";
+          clearBtn.title = t("Can't clear the model currently in use");
         }
         clearBtn.addEventListener("click", () => clearOneModel(m.key));
         actions.appendChild(clearBtn);
@@ -683,9 +734,12 @@ async function ensureModelReady(key) {
   if (info?.downloaded) return info;
   if (info && info.sizeBytes >= LARGE_MODEL_THRESHOLD) {
     const proceed = await ask(
-      `"${info.displayName}" is ${formatBytes(info.sizeBytes)}. Download it now? ` +
-        "This happens once — it's cached on your device afterward.",
-      { title: "Download model", kind: "info" },
+      currentLang === "ru"
+        ? `«${info.displayName}» занимает ${formatBytes(info.sizeBytes)}. Скачать сейчас? ` +
+          "Это произойдёт один раз — потом модель хранится на устройстве."
+        : `"${info.displayName}" is ${formatBytes(info.sizeBytes)}. Download it now? ` +
+          "This happens once — it's cached on your device afterward.",
+      { title: t("Download model"), kind: "info" },
     );
     if (!proceed) throw new Error("Download cancelled.");
   }
@@ -1313,7 +1367,7 @@ function buildGradientRow(container, onSelect) {
     btn.type = "button";
     btn.className = "swatch gradient-swatch";
     btn.style.background = cssGradient(gradient);
-    btn.title = gradient.title;
+    btn.title = t(gradient.title);
     btn.addEventListener("click", () => onSelect(gradient, btn));
     container.appendChild(btn);
   }
@@ -1328,7 +1382,7 @@ function buildIdPhotoRow() {
     btn.type = "button";
     btn.className = "swatch";
     btn.style.background = hex;
-    btn.title = title;
+    btn.title = t(title);
     btn.addEventListener("click", () => selectBackgroundSwatch(hex, btn));
     bgSwatchesId.appendChild(btn);
     if (hex === ID_PHOTO_RED) red = btn;
@@ -1548,7 +1602,7 @@ function buildSwatchRow(container, colors) {
     btn.type = "button";
     btn.className = "swatch";
     btn.style.background = hex;
-    btn.title = hex;
+    btn.title = t(hex);
     btn.addEventListener("click", () => selectBackgroundSwatch(hex, btn));
     container.appendChild(btn);
   }
@@ -1561,7 +1615,7 @@ function buildBasicSwatchRow() {
   const transparentBtn = document.createElement("button");
   transparentBtn.type = "button";
   transparentBtn.className = "swatch transparent-swatch";
-  transparentBtn.title = "Transparent";
+  transparentBtn.title = t("Transparent");
   transparentBtn.addEventListener("click", () => selectBackgroundSwatch(null, transparentBtn));
   bgSwatchesBasic.appendChild(transparentBtn);
 
@@ -1570,7 +1624,7 @@ function buildBasicSwatchRow() {
     btn.type = "button";
     btn.className = "swatch";
     btn.style.background = hex;
-    btn.title = hex;
+    btn.title = t(hex);
     btn.addEventListener("click", () => selectBackgroundSwatch(hex, btn));
     bgSwatchesBasic.appendChild(btn);
   }
@@ -1954,9 +2008,233 @@ function updateRefineUndoRedoButtons() {
   refineRedoBtn.disabled = refineRedoDepth <= 0;
 }
 
+// ---------------------------------------------------------------------
+// Smart object removal — the "Remove object" tool of the refine panel
+// ---------------------------------------------------------------------
+
+/** Redraws the red marks above the canvas, in canvas pixel coordinates. */
+function redrawSmartMarks() {
+  if (!refineMarkOverlay) return;
+  const all = smartCurrentStroke ? [...smartStrokes, smartCurrentStroke] : smartStrokes;
+  refineMarkOverlay.setAttribute("viewBox", `0 0 ${refineCanvas.width} ${refineCanvas.height}`);
+  refineMarkOverlay.innerHTML = all
+    .map((stroke) => {
+      const d = stroke.points
+        .map((p, i) => {
+          const x = p.x * refineCanvas.width;
+          const y = p.y * refineCanvas.height;
+          return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+        })
+        .join(" ");
+      // A single tap still needs to be visible.
+      return `<path d="${d || "M0 0"}" />`;
+    })
+    .join("");
+  refineMarkOverlay.hidden = all.length === 0;
+}
+
+function smartSpecFromMarks() {
+  return {
+    seeds: smartStrokes.map((s) => s.points.map((p) => ({ x: p.x, y: p.y }))),
+    tolerance: Number(smartToleranceInput.value),
+    growPct: Number(smartGrowInput.value) / 10,
+    maxAreaPct: 45,
+  };
+}
+
+function toleranceWord(v) {
+  if (v >= 75) return "High";
+  if (v >= 45) return "Medium";
+  return "Low";
+}
+
+function updateSmartLabels() {
+  smartToleranceLabel.textContent = toleranceWord(Number(smartToleranceInput.value));
+  smartGrowLabel.textContent = `${(Number(smartGrowInput.value) / 10).toFixed(1)}%`;
+}
+
+function setSmartStatus(text, isError = false) {
+  smartStatus.textContent = text;
+  smartStatus.style.color = isError ? "var(--danger, #d33)" : "";
+}
+
+function updateSmartButtons() {
+  const hasMarks = smartStrokes.length > 0;
+  smartClearBtn.disabled = !hasMarks || refineLocked;
+  smartRemoveBtn.disabled = !hasMarks || !smartFound || refineLocked;
+}
+
+/** Sends the marks to the backend and shows what it understood, in red. */
+function scheduleSmartPreview() {
+  clearTimeout(smartPreviewTimer);
+  smartPreviewTimer = setTimeout(runSmartPreview, 220);
+}
+
+async function runSmartPreview() {
+  if (smartStrokes.length === 0) return;
+  const requestId = ++smartPreviewRequestId;
+  refineLoading.hidden = false;
+  const spec = smartSpecFromMarks();
+  try {
+    const payload = await invoke("preview_smart_remove", { spec });
+    if (requestId !== smartPreviewRequestId) return;
+    const [dataUrl, pctText] = payload.split("|");
+    refineBaseImg = await loadImage(dataUrl);
+    redrawRefineCanvasBase();
+    smartFound = true;
+    const pct = Number(pctText);
+    setSmartStatus(
+      pct < 0.05
+        ? "Found almost nothing — raise the accuracy slider a little."
+        : `Found ${pct.toFixed(1)}% of the photo. Remove it?`,
+      pct < 0.05
+    );
+  } catch (err) {
+    if (requestId !== smartPreviewRequestId) return;
+    smartFound = false;
+    setSmartStatus("Nothing found under the mark — try a slightly bigger mark.", true);
+    void err;
+  } finally {
+    if (requestId === smartPreviewRequestId) refineLoading.hidden = true;
+    updateSmartButtons();
+  }
+}
+
+function clearSmartMarks({ keepHighlight = false } = {}) {
+  clearTimeout(smartPreviewTimer);
+  smartPreviewRequestId++;
+  smartStrokes = [];
+  smartCurrentStroke = null;
+  smartFound = false;
+  redrawSmartMarks();
+  updateSmartButtons();
+  if (!keepHighlight) {
+    redrawRefineCanvasBase();
+    setSmartStatus("Draw a red mark over the detail you want gone.");
+  }
+}
+
+function setRefineTool(tool) {
+  if (refineLocked) return;
+  refineTool = tool;
+  for (const el of refineToolRow.querySelectorAll(".bg-shadow-preset")) {
+    el.classList.toggle("active", el.dataset.tool === tool);
+  }
+  refineBrushPanel.hidden = tool !== "brush";
+  refineSmartPanel.hidden = tool !== "smart";
+  refineSmartHint.hidden = tool !== "smart";
+  refineCanvasStage.classList.toggle("smart-mode", tool === "smart");
+  if (tool === "smart") {
+    // A pending brush stroke would be applied in the wrong mode; commit it.
+    if (refineStrokes.length > 0) applyPendingStrokes();
+    redrawSmartMarks();
+  } else {
+    clearSmartMarks();
+  }
+  updateSmartButtons();
+}
+
+refineToolRow.addEventListener("click", (event) => {
+  const btn = event.target.closest(".bg-shadow-preset");
+  if (!btn || btn.disabled) return;
+  setRefineTool(btn.dataset.tool);
+});
+
+smartFillRow.addEventListener("click", (event) => {
+  const btn = event.target.closest(".bg-shadow-preset");
+  if (!btn || btn.disabled) return;
+  smartFillMode = btn.dataset.fill;
+  for (const el of smartFillRow.querySelectorAll(".bg-shadow-preset")) {
+    el.classList.toggle("active", el === btn);
+  }
+});
+
+for (const input of [smartToleranceInput, smartGrowInput]) {
+  input.addEventListener("input", () => {
+    updateSmartLabels();
+    if (smartStrokes.length > 0) scheduleSmartPreview();
+  });
+}
+
+smartClearBtn.addEventListener("click", () => {
+  clearSmartMarks();
+});
+
+smartRemoveBtn.addEventListener("click", async () => {
+  if (smartStrokes.length === 0 || busy || refineLocked) return;
+  setBusy(true);
+  refineLocked = true;
+  updateSmartButtons();
+  refineLoading.hidden = false;
+  try {
+    const spec = smartSpecFromMarks();
+    const dataUrl = await invoke("apply_smart_remove", { spec, fillMode: smartFillMode });
+    refineUndoDepth = Math.min(refineUndoDepth + 1, 15);
+    refineRedoDepth = 0;
+    refineBaseImg = await loadImage(dataUrl);
+    if (typeof previewAfter !== "undefined" && previewAfter) previewAfter.src = dataUrl;
+    clearSmartMarks({ keepHighlight: false });
+    redrawRefineCanvasBase();
+    setStatus("Object removed.");
+    showToast("Object removed", { duration: 2200 });
+  } catch (err) {
+    setStatus(`Failed: ${err}`);
+    setSmartStatus(`Could not remove: ${err}`, true);
+  } finally {
+    refineLoading.hidden = true;
+    refineLocked = false;
+    setBusy(false);
+    updateRefineControls();
+  }
+});
+
+function smartPointFromEvent(event) {
+  const p = canvasPointFromEvent(event);
+  return { x: p.x / refineCanvas.width, y: p.y / refineCanvas.height };
+}
+
+refineCanvas.addEventListener("pointerdown", (event) => {
+  if (refineTool !== "smart" || refineLocked || edgePending()) return;
+  smartDrawing = true;
+  refineCanvas.setPointerCapture(event.pointerId);
+  smartCurrentStroke = { points: [smartPointFromEvent(event)] };
+  redrawSmartMarks();
+  event.preventDefault();
+});
+
+refineCanvas.addEventListener("pointermove", (event) => {
+  if (!smartDrawing || !smartCurrentStroke) return;
+  const p = smartPointFromEvent(event);
+  const last = smartCurrentStroke.points[smartCurrentStroke.points.length - 1];
+  // Thin the polyline: 0.5% of the frame between samples is plenty for a
+  // seed mark and keeps the payload small.
+  if (Math.hypot(p.x - last.x, p.y - last.y) < 0.005) return;
+  smartCurrentStroke.points.push(p);
+  redrawSmartMarks();
+});
+
+function endSmartStroke() {
+  if (!smartDrawing) return;
+  smartDrawing = false;
+  if (smartCurrentStroke && smartCurrentStroke.points.length > 0) {
+    smartStrokes.push(smartCurrentStroke);
+    smartCurrentStroke = null;
+    redrawSmartMarks();
+    updateSmartButtons();
+    scheduleSmartPreview();
+  }
+}
+
+refineCanvas.addEventListener("pointerup", endSmartStroke);
+refineCanvas.addEventListener("pointercancel", endSmartStroke);
+document.addEventListener("pointerup", endSmartStroke);
+document.addEventListener("pointercancel", endSmartStroke);
+
+updateSmartLabels();
+
 refineCanvas.addEventListener("pointerdown", (event) => {
   // An un-applied edge adjustment owns the canvas until it's applied or reset.
-  if (refineLocked || edgePending()) return;
+  if (refineLocked || edgePending() || refineTool === "smart") return;
   refinePointerDown = true;
   refineCanvas.setPointerCapture(event.pointerId);
   const p = canvasPointFromEvent(event);
@@ -2479,7 +2757,7 @@ function buildBatchSwatches() {
   const transparentBtn = document.createElement("button");
   transparentBtn.type = "button";
   transparentBtn.className = "swatch transparent-swatch selected";
-  transparentBtn.title = "Transparent";
+  transparentBtn.title = t("Transparent");
   transparentBtn.addEventListener("click", () => select(null, transparentBtn));
   batchSwatchesEl.appendChild(transparentBtn);
 
@@ -2506,7 +2784,7 @@ function buildBatchSwatches() {
     btn.type = "button";
     btn.className = "swatch";
     btn.style.background = hex;
-    btn.title = title;
+    btn.title = t(title);
     btn.addEventListener("click", () => select(hex, btn));
     batchSwatchesEl.appendChild(btn);
   }
@@ -2516,7 +2794,7 @@ function buildBatchSwatches() {
     btn.type = "button";
     btn.className = "swatch gradient-swatch";
     btn.style.background = cssGradient(gradient);
-    btn.title = gradient.title;
+    btn.title = t(gradient.title);
     btn.addEventListener("click", () => select(null, btn, gradient));
     batchSwatchesEl.appendChild(btn);
   }
@@ -3024,7 +3302,9 @@ async function pollResourceUsage() {
   try {
     const { cpuPercent, ramPercent } = await invoke("get_system_usage");
     const pad = "    ";
-    resourceUsageEl.textContent = `CPU: ${Math.round(cpuPercent)}%${pad}|${pad}RAM: ${Math.round(ramPercent)}%`;
+    resourceUsageEl.textContent = currentLang === "ru"
+      ? `Процессор: ${Math.round(cpuPercent)}%${pad}|${pad}Память: ${Math.round(ramPercent)}%`
+      : `CPU: ${Math.round(cpuPercent)}%${pad}|${pad}RAM: ${Math.round(ramPercent)}%`;
   } catch {
     // Non-critical; leave the last known reading in place.
   }
@@ -3086,6 +3366,25 @@ async function init() {
 // Language switcher (English / Русский)
 // ---------------------------------------------------------------------
 const I18N_RU = {
+  "Tool": "Инструмент",
+  "Brush": "Кисть",
+  "Remove object": "Убрать деталь",
+  "Circle the detail in red — a tag, a hanger, a speck of dirt. The app finds the whole object itself and removes it in one go.": "Обведите деталь красным — ярлык, вешалку, соринку. Программа сама найдёт объект целиком и уберёт его за один раз.",
+  "Accuracy": "Точность",
+  "High": "Высокая",
+  "Medium": "Средняя",
+  "Low": "Низкая",
+  "Lower it when the app grabs too little, raise it when it grabs too much.": "Понизьте, если программа захватывает мало; повысьте, если захватывает лишнее.",
+  "Catch stray pixels": "Захват краёв",
+  "Draw a red mark over the detail you want gone.": "Обведите красным деталь, которую нужно убрать.",
+  "Clear mark": "Стереть метку",
+  "Remove": "Убрать",
+  "After removal": "После удаления",
+  "Transparent": "Прозрачность",
+  "Fill in": "Затереть фоном",
+  "Transparent is right for a product cut-out. Fill in paints the gap over with the surrounding colour, for a detail that sits on the photo itself.": "«Прозрачность» — для вырезанного товара. «Затереть фоном» закрывает место цветом окружения, если деталь на самой фотографии.",
+  "Object removed.": "Деталь убрана.",
+  "Object removed": "Деталь убрана",
   "Settings": "Настройки",
   "Appearance": "Внешний вид",
   "Theme": "Тема",
@@ -3097,7 +3396,7 @@ const I18N_RU = {
   "Save output as": "Сохранять как",
   "WebP quality": "Качество WebP",
   "Single image": "Одно фото",
-  "Batch": "Пакетная обработка",
+  "Batch": "Пакет",
   "Choose image": "Выбрать фото",
   "Paste image": "Вставить из буфера",
   "Choose files": "Выбрать файлы",
@@ -3178,12 +3477,10 @@ const I18N_RU = {
   "Presets": "Шаблоны",
   "Save as…": "Сохранить как…",
   "Save as": "Сохранить как",
-  "Apply": "Применить",
   "Delete": "Удалить",
   "Save preset": "Сохранить шаблон",
   "Preset": "Шаблон",
   "Name": "Название",
-  "Cancel": "Отмена",
   "Position on the canvas": "Расположение на холсте",
   "From top": "Сверху",
   "From bottom": "Снизу",
@@ -3193,14 +3490,11 @@ const I18N_RU = {
   "Center": "По центру",
   "Top": "Сверху",
   "Bottom": "Снизу",
-  "Left": "Слева",
-  "Right": "Справа",
   "Watermark": "Водяной знак",
   "Add a watermark": "Добавить водяной знак",
   "Text": "Текст",
   "Logo": "Логотип",
   "Opacity": "Прозрачность",
-  "Size": "Размер",
   "Margin": "Отступ",
   "Position": "Положение",
   "Colour": "Цвет",
@@ -3210,20 +3504,227 @@ const I18N_RU = {
   "Tile angle": "Угол плитки",
   "+ Logo (PNG)": "+ Логотип (PNG)",
   "Remove logo": "Удалить логотип",
-  "Picture-in-Picture (Layers)": "Картинка в картинке (слои)",
-  "+ Add transparent photo": "+ Добавить прозрачное фото",
-  "Settings on the right apply to every photo in the batch.":
-    "Настройки справа применятся ко всем фото пакета.",
+  "Settings on the right apply to every photo in the batch.": "Настройки справа применятся ко всем фото пакета.",
   "Ready.": "Готово.",
+  "AI-powered background removal — 100% on your device.": "Удаление фона на устройстве — 100% без интернета.",
+  "— none —": "— нет —",
+  "Model": "Модель",
+  "Single": "Одно фото",
+  "Drag & drop an image here": "Перетащите фото сюда",
+  "or": "или",
+  "Choose an image…": "Выбрать фото…",
+  "or press": "или нажмите",
+  "anywhere": "в любом месте окна",
+  "Preparing…": "Подготовка…",
+  "Before": "До",
+  "After": "После",
+  "Reveal in folder": "Показать в папке",
+  "Process another": "Обработать ещё",
+  "Drag & drop images or a folder here": "Перетащите фото или папку сюда",
+  "Choose images…": "Выбрать файлы…",
+  "Choose a folder…": "Выбрать папку…",
+  "← Choose batch": "← Выбрать пакет",
+  "Transparent PNGs composited on top of every photo in the batch, at the same relative position and size.": "Прозрачные PNG накладываются поверх каждого фото пакета в одном положении и размере.",
+  "is the original file name and": "— исходное имя файла, а",
+  "its position in the batch. Leave empty for the default.": "— порядковый номер в пакете. Оставьте пустым для значения по умолчанию.",
+  "Export ZIP…": "Сохранить ZIP…",
+  "Reveal output folder": "Открыть папку результатов",
+  "Process another batch": "Обработать другой пакет",
+  "Save to": "Сохранять в",
+  "Same folder as the original image": "Та же папка, что у исходного фото",
+  "Change…": "Изменить…",
+  "Reset to default": "Сбросить",
+  "Download mask": "Сохранить маску",
+  "Mask": "Маска",
+  "Mode": "Режим",
+  "Paint over parts of the subject you want to remove.": "Зарисуйте части объекта, которые нужно убрать.",
+  "Restore to": "Восстановить из",
+  "Start": "Начало",
+  "Edge": "Край",
+  "Clean up the outline — handy for hair and fur. Shift shrinks (−) or grows (+) the subject.": "Доводка контура — полезна для волос и меха. «Сдвиг» уменьшает (−) или увеличивает (+) объект.",
+  "Shift": "Сдвиг",
+  "Smooth": "Гладкость",
+  "Feather": "Мягкость",
+  "Reset": "Сбросить",
+  "Apply edge": "Применить край",
+  "Basic colors": "Основные цвета",
+  "Pastels": "Пастель",
+  "Neutrals": "Нейтральные",
+  "From your image": "Из вашего фото",
+  "ID photo": "Фото на документы",
+  "Gradients": "Градиенты",
+  "From": "От",
+  "To": "До",
+  "Margins from each edge, as a percentage of the output size. Raise one side and the subject shifts towards the opposite edge — the preview above updates live.": "Отступы от каждого края в процентах от размера картинки. Увеличьте сторону — объект сдвинется к противоположному краю. Предпросмотр обновляется сразу.",
+  "Protects your photos with a text stamp or your own logo. Applied last, on top of everything else.": "Защищает фото текстовой печатью или вашим логотипом. Накладывается последним, поверх всего остального.",
+  "Adds a soft drop shadow beneath your subject, computed on-device from its outline — no AI, no network.": "Добавляет мягкую тень под объектом, рассчитанную по его контуру прямо на устройстве — без ИИ и интернета.",
+  "Every setting from the background editor and the batch panel is stored: background, shadow, size, margins, brightness, picture-in-picture layers and the watermark.": "Сохраняются все настройки из редактора фона и панели пакета: фон, тень, размер, отступы, яркость, слои «картинка в картинке» и водяной знак.",
+  "Overwrite a preset with the same name": "Заменить шаблон с таким же названием",
+  "English": "Английский",
+  "WebP is a smaller lossless file with the same transparency as PNG. SVG wraps the result as a scalable, vector-embedded image.": "WebP — файл меньше и без потерь, прозрачность как у PNG. SVG сохраняет результат как масштабируемое изображение с векторной обёрткой.",
+  "Models": "Модели",
+  "Clear all cached models": "Удалить все модели с диска",
+  "Ready": "Готово",
+  "Done.": "Готово.",
+  "Applied.": "Применено.",
+  "Applied edge adjustment.": "Настройка края применена.",
+  "Edge adjustment applied": "Настройка края применена",
+  "Brush edits applied": "Правки кистью применены",
+  "Apply or clear your brush strokes first to adjust the edge.": "Сначала примените или сотрите мазки кистью, потом настраивайте край.",
+  "Apply or reset this adjustment before painting again.": "Сначала примените или сбросьте эту настройку, потом снова рисуйте.",
+  "Paint over parts of the subject you want to bring back.": "Зарисуйте части объекта, которые нужно вернуть.",
+  "Found almost nothing — raise the accuracy slider a little.": "Найдено почти ничего — немного повысьте точность.",
+  "Nothing found under the mark — try a slightly bigger mark.": "Под меткой ничего не найдено — сделайте метку крупнее.",
+  "Failed": "Ошибка",
+  "Failed:": "Ошибка:",
+  "Failed: ${err}": "Ошибка: ${err}",
+  "Copy failed: ${err}": "Не удалось скопировать: ${err}",
+  "Paste failed: ${err}": "Не удалось вставить: ${err}",
+  "Nothing to paste: ${err}": "Нечего вставлять: ${err}",
+  "could not read the pasted file": "не удалось прочитать вставленный файл",
+  "Could not load models: ${err}": "Не удалось загрузить модели: ${err}",
+  "Download cancelled.": "Загрузка отменена.",
+  "Download model": "Загрузить модель",
+  "Downloading…": "Загрузка…",
+  "${info.displayName} downloaded": "Модель «${info.displayName}» загружена",
+  "Removing background…": "Удаление фона…",
+  "Removing backgrounds…": "Удаление фона…",
+  "Copying…": "Копирование…",
+  "Copied to the clipboard": "Скопировано в буфер обмена",
+  "Copied to the clipboard.": "Скопировано в буфер обмена.",
+  "Saving…": "Сохранение…",
+  "Saving mask…": "Сохранение маски…",
+  "Creating ZIP…": "Создание ZIP…",
+  "Waiting…": "Ожидание…",
+  "Cancelled": "Отменено",
+  "Cancelling after the current image…": "Остановка после текущего фото…",
+  "Batch cancelled.": "Пакет отменён.",
+  "Batch complete": "Пакет готов",
+  "Batch complete.": "Пакет готов.",
+  "Batch finished with errors": "Пакет завершён с ошибками",
+  "Batch stopped": "Пакет остановлен",
+  "Dismiss": "Закрыть",
+  "Show": "Показать",
+  "Use": "Использовать",
+  "Current": "Текущий",
+  "Custom color": "Свой цвет",
+  "Images": "Фото",
+  "Image saved": "Фото сохранено",
+  "Cutout saved": "Вырезка сохранена",
+  "Mask saved": "Маска сохранена",
+  "ZIP saved": "ZIP сохранён",
+  "Not processed": "Не обработано",
+  "Remove layer": "Удалить слой",
+  "Lossless": "Без потерь",
+  "ZIP archive": "ZIP-архив",
+  "Save your look once, then bring it back with one click.": "Сохраните оформление один раз — и возвращайте его одним нажатием.",
+  "Tip: choose WebP in Settings, and keep the background transparent, for a WhatsApp sticker.": "Совет: выберите WebP в настройках и оставьте фон прозрачным — получится стикер для WhatsApp.",
+  "This happens once — it's cached on your device afterward.": "Это произойдёт один раз — потом модель хранится на устройстве.",
+  "Pick a red or blue ID photo background above. Printed at 300 dpi.": "Выберите выше красный или синий фон для фото на документы. Печать в 300 dpi.",
+  "Remove all downloaded models from disk? You'll need to re-download them next time you use them.": "Удалить все загруженные модели с диска? В следующий раз их придётся скачать заново.",
+  "Clear all models": "Удалить все модели",
+  "Cleared all cached models.": "Все модели удалены с диска.",
+  "Can't clear the model currently in use": "Нельзя удалить модель, которая сейчас используется",
+  "Saved to ${outputPath}": "Сохранено в ${outputPath}",
+  "Saved mask to ${outputPath}": "Маска сохранена в ${outputPath}",
+  "Saved ZIP to ${zipPath}": "ZIP сохранён в ${zipPath}",
+  "${label} - ${baseName(path)}": "${label} — ${baseName(path)}",
+  "${paths.length} photo(s) ready - press \"Start batch\".": "Фото готовы: ${paths.length} — нажмите «Запустить пакет».",
+  "Studio light": "Студия светлая",
+  "Studio dark": "Студия тёмная",
+  "Sky": "Небо",
+  "Peach": "Персиковый",
+  "Mint": "Мятный",
+  "Candy": "Карамельный",
+  "Marketplace": "Маркетплейс",
+  "Social": "Соцсети",
+  "ID photo (pas foto)": "Фото на документы",
+  "ID photo red": "Фото на документы: красный",
+  "ID photo red (merah)": "Фото на документы: красный",
+  "ID photo blue (biru)": "Фото на документы: синий",
+  "Instagram portrait 4:5 — 1080×1350": "Instagram портрет 4:5 — 1080×1350",
+  "Instagram post 1:1 — 1080×1080": "Instagram пост 1:1 — 1080×1080",
+  "Story 9:16 — 1080×1920": "История 9:16 — 1080×1920",
+  "WhatsApp sticker — 512×512": "Стикер WhatsApp — 512×512",
+  "Saved presets": "Сохранённые шаблоны",
+  "Save the current look as a preset": "Сохранить текущее оформление как шаблон",
+  "Preview layout": "Показать макет",
+  "Before/after divider position": "Положение границы «до/после»",
+  "Copy the cutout to the clipboard": "Скопировать вырезку в буфер обмена",
+  "Save the cutout's transparency as a black-and-white mask": "Сохранить прозрачность вырезки как чёрно-белую маску",
+  "Back to choosing the batch": "Вернуться к выбору пакета",
+  "© My shop": "© Мой магазин",
+  "Copy the result to the clipboard": "Скопировать результат в буфер обмена",
+  "Close": "Закрыть",
+  "For example: Marketplace 3:4": "Например: Маркетплейс 3:4",
+  "Close settings": "Закрыть настройки",
+  "Add transparent photo": "Добавить прозрачное фото",
+  "Pick a background color": "Выберите цвет фона",
+  "#ffffff": "Белый",
+  "#000000": "Чёрный",
+  "#dbeafe": "Светло-голубой",
+  "#fbe4ea": "Светло-розовый",
+  "#fbe8d3": "Светло-персиковый",
+  "#fdf6e3": "Сливочный",
+  "#f3f4f6": "Светло-серый",
+  "#e5e7eb": "Серый",
+  "Background preview": "Предпросмотр фона",
+  "Preview": "Предпросмотр",
+  "Result preview": "Предпросмотр результата",
+  "Image preview": "Предпросмотр фото",
+  "Watermark preview": "Предпросмотр водяного знака",
+  "Background removed": "Фон удалён",
+  "Batch live preview": "Живой предпросмотр пакета",
+  "Original image": "Исходное фото",
 };
 
 let currentLang = "en";
 const i18nOriginalText = new WeakMap();
 
+/**
+ * Translates a runtime string (status line, toast, dialog) to the current
+ * language. Unlike `applyLanguage`, which walks the DOM once, these strings
+ * are produced later by actions, so they're looked up on every call.
+ */
+function t(text) {
+  if (typeof text !== "string") return text;
+  if (currentLang !== "ru") return text;
+  const key = text.trim();
+  const hit = I18N_RU[key] || I18N_RU[key.replace(/\s+/g, " ")];
+  if (!hit) return text;
+  // Keep the whitespace around the original so inline layout is preserved.
+  return text.replace(key, hit);
+}
+
 function applyLanguage(lang) {
   currentLang = lang === "ru" ? "ru" : "en";
   localStorage.setItem("unbagrnd-lang", currentLang);
   document.documentElement.lang = currentLang;
+
+  // Tooltips, placeholders and screen-reader labels are attributes, not text
+  // nodes, so the walker below never sees them.
+  const ATTRS = ["title", "placeholder", "aria-label", "alt"];
+  const attrKey = (el, name) => `${name}`;
+  if (!window.__i18nAttrOriginals) window.__i18nAttrOriginals = new WeakMap();
+  for (const el of document.querySelectorAll("[title], [placeholder], [aria-label], [alt]")) {
+    let store = window.__i18nAttrOriginals.get(el);
+    if (!store) {
+      store = {};
+      window.__i18nAttrOriginals.set(el, store);
+    }
+    for (const name of ATTRS) {
+      if (!el.hasAttribute(name)) continue;
+      if (store[attrKey(el, name)] === undefined) store[attrKey(el, name)] = el.getAttribute(name);
+      const orig = store[attrKey(el, name)];
+      const key = String(orig).trim();
+      const ru = I18N_RU[key] || I18N_RU[key.replace(/\s+/g, " ")];
+      if (currentLang === "ru" && ru) {
+        el.setAttribute(name, String(orig).replace(key, ru));
+      } else if (currentLang === "en") {
+        el.setAttribute(name, orig);
+      }
+    }
+  }
 
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   let node;
@@ -3235,11 +3736,27 @@ function applyLanguage(lang) {
     }
     const orig = i18nOriginalText.get(node);
     const trimmed = orig.trim();
-    if (currentLang === "ru" && I18N_RU[trimmed]) {
-      node.nodeValue = orig.replace(trimmed, I18N_RU[trimmed]);
+    // Labels written across several source lines carry newlines and
+    // indentation; match them by their collapsed text so layout whitespace
+    // never decides whether a translation is applied.
+    const collapsed = trimmed.replace(/\s+/g, " ");
+    const ru = I18N_RU[trimmed] || I18N_RU[collapsed];
+    if (currentLang === "ru" && ru) {
+      node.nodeValue = orig.replace(trimmed, ru);
     } else if (currentLang === "en") {
       node.nodeValue = orig;
     }
+  }
+
+  // <option> labels: the walker does reach them, but their text is often set
+  // later by JS, so re-apply on every language switch.
+  for (const opt of document.querySelectorAll("option")) {
+    const orig = opt.dataset.i18nOrig ?? opt.textContent;
+    opt.dataset.i18nOrig = orig;
+    const key = orig.trim();
+    const ru = I18N_RU[key] || I18N_RU[key.replace(/\s+/g, " ")];
+    if (currentLang === "ru" && ru) opt.textContent = orig.replace(key, ru);
+    else if (currentLang === "en") opt.textContent = orig;
   }
 }
 

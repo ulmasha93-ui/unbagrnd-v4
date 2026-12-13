@@ -12,7 +12,7 @@
         <img class="brand-mark" src="logo.png" alt="" width="44" height="44" />
         <div class="brand-text">
           <div class="brand-name-row">
-            <span class="brand-name"><span class="brand-name-initial">u</span>nbagrnd</span>
+            <span class="brand-name"><span class="brand-name-initial">U</span>nbagrnd</span>
             <span class="brand-version" id="app-version"></span>
           </div>
           <p class="brand-tagline">AI-powered background removal — 100% on your device.</p>
@@ -415,8 +415,9 @@
         </div>
         <div class="bg-editor-body">
           <div class="bg-editor-canvas-wrap">
-            <div class="bg-editor-canvas checkerboard">
+            <div class="bg-editor-canvas checkerboard" id="refine-canvas-stage">
               <canvas id="refine-canvas"></canvas>
+              <svg id="refine-mark-overlay" class="refine-mark-overlay" hidden></svg>
               <div id="refine-loading" class="bg-editor-loading" hidden>
                 <span class="spinner"></span>
               </div>
@@ -424,6 +425,21 @@
           </div>
           <aside class="bg-editor-sidebar">
             <h3>Refine</h3>
+
+            <div class="swatch-group">
+              <span class="swatch-group-label">Tool</span>
+              <div class="refine-tool-row" id="refine-tool-row">
+                <button type="button" class="bg-shadow-preset active" data-tool="brush">Brush</button>
+                <button type="button" class="bg-shadow-preset" data-tool="smart">Remove object</button>
+              </div>
+            </div>
+
+            <p class="bg-editor-hint refine-smart-hint" id="refine-smart-hint" hidden>
+              Circle the detail in red — a tag, a hanger, a speck of dirt. The app finds the whole
+              object itself and removes it in one go.
+            </p>
+
+            <div id="refine-brush-panel">
             <div class="swatch-group">
               <span class="swatch-group-label">Mode</span>
               <div class="refine-mode-row" id="refine-mode-row">
@@ -461,6 +477,55 @@
             <div class="refine-actions">
               <button id="refine-clear-btn" class="btn btn-link" type="button">Clear</button>
               <button id="refine-apply-btn" class="btn btn-secondary" type="button">Apply</button>
+            </div>
+            </div>
+
+            <div id="refine-smart-panel" hidden>
+              <label class="bg-shadow-opacity">
+                Accuracy
+                <input type="range" id="smart-tolerance" min="5" max="90" value="72" />
+                <span id="smart-tolerance-label">High</span>
+              </label>
+              <p class="bg-editor-hint refine-tolerance-hint">
+                Lower it when the app grabs too little, raise it when it grabs too much.
+              </p>
+
+              <label class="bg-shadow-opacity">
+                Catch stray pixels
+                <input type="range" id="smart-grow" min="0" max="20" value="4" />
+                <span id="smart-grow-label">0.4%</span>
+              </label>
+
+              <div class="bg-editor-divider"></div>
+
+              <p class="bg-editor-hint" id="smart-status">
+                Draw a red mark over the detail you want gone.
+              </p>
+
+              <div class="refine-actions">
+                <button id="smart-clear-btn" class="btn btn-link" type="button">Clear mark</button>
+                <button id="smart-remove-btn" class="btn btn-primary" type="button" disabled>
+                  Remove
+                </button>
+              </div>
+
+              <div class="bg-editor-divider"></div>
+
+              <div class="swatch-group">
+                <span class="swatch-group-label">After removal</span>
+                <div class="refine-mode-row" id="smart-fill-row">
+                  <button type="button" class="bg-shadow-preset active" data-fill="transparent">
+                    Transparent
+                  </button>
+                  <button type="button" class="bg-shadow-preset" data-fill="fill">
+                    Fill in
+                  </button>
+                </div>
+              </div>
+              <p class="bg-editor-hint">
+                Transparent is right for a product cut-out. Fill in paints the gap over with the
+                surrounding colour, for a detail that sits on the photo itself.
+              </p>
             </div>
 
             <div class="bg-editor-divider"></div>
