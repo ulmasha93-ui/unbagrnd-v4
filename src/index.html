@@ -414,11 +414,22 @@
           </div>
         </div>
         <div class="bg-editor-body">
-          <div class="bg-editor-canvas-wrap">
-            <div class="bg-editor-canvas checkerboard">
-              <canvas id="refine-canvas"></canvas>
-              <div id="refine-loading" class="bg-editor-loading" hidden>
-                <span class="spinner"></span>
+          <div class="refine-canvas-area">
+            <div class="refine-zoom-toolbar" role="group" aria-label="Image zoom and navigation">
+              <span class="refine-zoom-title">Zoom</span>
+              <button id="refine-zoom-out" class="btn-icon" type="button" title="Zoom out" aria-label="Zoom out" disabled>−</button>
+              <output id="refine-zoom-level" class="refine-zoom-level" aria-live="polite">Fit</output>
+              <button id="refine-zoom-in" class="btn-icon" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+              <button id="refine-zoom-fit" class="btn btn-secondary btn-sm" type="button" title="Fit image to view">Fit</button>
+              <span class="refine-zoom-hint">Scroll/pinch to zoom · Move to pan</span>
+              <button id="refine-pan-toggle" class="btn btn-secondary btn-sm refine-pan-toggle" type="button" title="Drag the image instead of painting" aria-pressed="false">Move</button>
+            </div>
+            <div id="refine-canvas-wrap" class="bg-editor-canvas-wrap refine-canvas-wrap">
+              <div id="refine-canvas-stage" class="bg-editor-canvas checkerboard refine-canvas-stage">
+                <canvas id="refine-canvas"></canvas>
+                <div id="refine-loading" class="bg-editor-loading" hidden>
+                  <span class="spinner"></span>
+                </div>
               </div>
             </div>
           </div>

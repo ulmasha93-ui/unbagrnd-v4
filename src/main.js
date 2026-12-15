@@ -124,6 +124,12 @@ const refineRestoreStartThumb = $("refine-restore-start-thumb");
 const refineClearBtn = $("refine-clear-btn");
 const refineApplyBtn = $("refine-apply-btn");
 const refineMaskBtn = $("refine-mask-btn");
+const refineCanvasWrap = $("refine-canvas-wrap");
+const refineZoomOutBtn = $("refine-zoom-out");
+const refineZoomLevel = $("refine-zoom-level");
+const refineZoomInBtn = $("refine-zoom-in");
+const refineZoomFitBtn = $("refine-zoom-fit");
+const refinePanToggleBtn = $("refine-pan-toggle");
 const edgeHint = $("edge-hint");
 const edgeShiftInput = $("edge-shift");
 const edgeSmoothInput = $("edge-smooth");
@@ -390,6 +396,14 @@ let refineStartImg = null; // preloaded "Start" source, for the local live-paint
 let refineSourceImg = null; // whichever of the above matches refineRestoreTo
 let refinePointerDown = false;
 let refineLastPoint = null;
+let refineZoom = 1; // display magnification relative to the fitted view; never changes source resolution
+let refineFitScale = 1;
+let refinePanMode = false;
+let refinePanPointerId = null;
+let refinePanStart = null;
+const refineTouchPointers = new Map();
+let refinePinchStart = null;
+let refineTouchGestureConsumed = false;
 let refinePreviewDebounceTimer = null;
 let refinePreviewRequestId = 0;
 let refineLocked = false; // true while an apply/undo/redo request is in flight
@@ -2021,6 +2035,284 @@ function canvasPointFromEvent(event) {
   };
 }
 
+const REFINE_ZOOM_MIN = 1;
+const REFINE_ZOOM_MAX = 8;
+const REFINE_ZOOM_STEP = 1.25;
+
+function refineViewportCenterPoint() {
+  const rect = refineCanvasWrap.getBoundingClientRect();
+  return {
+    x: rect.left + refineCanvasWrap.clientLeft + refineCanvasWrap.clientWidth / 2,
+    y: rect.top + refineCanvasWrap.clientTop + refineCanvasWrap.clientHeight / 2,
+  };
+}
+
+function updateRefineZoomControls() {
+  const atFit = refineZoom <= REFINE_ZOOM_MIN + 0.001;
+  refineZoomLevel.textContent = atFit ? "Fit" : `${Math.round(refineZoom * 100)}%`;
+  refineZoomOutBtn.disabled = atFit;
+  refineZoomInBtn.disabled = refineZoom >= REFINE_ZOOM_MAX - 0.001;
+  refinePanToggleBtn.setAttribute("aria-pressed", String(refinePanMode));
+  refinePanToggleBtn.classList.toggle("active", refinePanMode);
+  refineCanvasWrap.classList.toggle("is-pan-mode", refinePanMode);
+}
+
+function calculateRefineFitScale() {
+  if (!refineCanvas.width || !refineCanvas.height) return 1;
+  const styles = getComputedStyle(refineCanvasWrap);
+  const horizontalPadding =
+    (Number.parseFloat(styles.paddingLeft) || 0) + (Number.parseFloat(styles.paddingRight) || 0);
+  const verticalPadding =
+    (Number.parseFloat(styles.paddingTop) || 0) + (Number.parseFloat(styles.paddingBottom) || 0);
+  const availableWidth = Math.max(1, refineCanvasWrap.clientWidth - horizontalPadding);
+  const availableHeight = Math.max(1, refineCanvasWrap.clientHeight - verticalPadding);
+  const mobileHeightLimit = window.innerHeight * 0.45 - 110;
+  const imageHeightLimit = window.matchMedia("(max-width: 720px)").matches
+    ? Math.max(1, mobileHeightLimit)
+    : Math.max(1, window.innerHeight * 0.68);
+  return Math.min(
+    1,
+    availableWidth / refineCanvas.width,
+    availableHeight / refineCanvas.height,
+    imageHeightLimit / refineCanvas.height,
+  );
+}
+
+function applyRefineCanvasDisplaySize() {
+  if (!refineCanvas.width || !refineCanvas.height) return;
+  const scale = Math.max(0.001, refineFitScale * refineZoom);
+  // CSS size alone changes the view. The canvas backing dimensions (and all
+  // normalized brush/mask coordinates) remain at the source image resolution.
+  refineCanvas.style.width = `${refineCanvas.width * scale}px`;
+  refineCanvas.style.height = `${refineCanvas.height * scale}px`;
+}
+
+function keepRefineImagePointAt(anchor, normalizedPoint) {
+  if (!anchor || !normalizedPoint) return;
+  const rect = refineCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  refineCanvasWrap.scrollLeft += rect.left + normalizedPoint.x * rect.width - anchor.x;
+  refineCanvasWrap.scrollTop += rect.top + normalizedPoint.y * rect.height - anchor.y;
+}
+
+function setRefineZoom(nextZoom, anchor = refineViewportCenterPoint()) {
+  const clampedZoom = Math.min(REFINE_ZOOM_MAX, Math.max(REFINE_ZOOM_MIN, nextZoom));
+  if (Math.abs(clampedZoom - refineZoom) < 0.001) return;
+
+  const rect = refineCanvas.getBoundingClientRect();
+  const normalizedPoint = rect.width && rect.height
+    ? {
+        x: Math.max(0, Math.min(1, (anchor.x - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (anchor.y - rect.top) / rect.height)),
+      }
+    : null;
+  refineZoom = clampedZoom;
+  applyRefineCanvasDisplaySize();
+  keepRefineImagePointAt(anchor, normalizedPoint);
+  updateRefineZoomControls();
+}
+
+function updateRefineViewport({ preserveCenter = true } = {}) {
+  if (refineOverlay.hidden || !refineCanvas.width || !refineCanvas.height) return;
+  const anchor = preserveCenter ? refineViewportCenterPoint() : null;
+  const rect = refineCanvas.getBoundingClientRect();
+  const normalizedPoint = anchor && rect.width && rect.height
+    ? {
+        x: Math.max(0, Math.min(1, (anchor.x - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (anchor.y - rect.top) / rect.height)),
+      }
+    : null;
+  refineFitScale = calculateRefineFitScale();
+  applyRefineCanvasDisplaySize();
+  keepRefineImagePointAt(anchor, normalizedPoint);
+  updateRefineZoomControls();
+}
+
+function fitRefineCanvas() {
+  refineZoom = REFINE_ZOOM_MIN;
+  refinePanMode = false;
+  if (refineCanvas.width && refineCanvas.height) {
+    refineFitScale = calculateRefineFitScale();
+    applyRefineCanvasDisplaySize();
+    refineCanvasWrap.scrollLeft = 0;
+    refineCanvasWrap.scrollTop = 0;
+  }
+  updateRefineZoomControls();
+}
+
+refineZoomOutBtn.addEventListener("click", () => {
+  setRefineZoom(refineZoom / REFINE_ZOOM_STEP);
+});
+refineZoomInBtn.addEventListener("click", () => {
+  setRefineZoom(refineZoom * REFINE_ZOOM_STEP);
+});
+refineZoomFitBtn.addEventListener("click", fitRefineCanvas);
+refinePanToggleBtn.addEventListener("click", () => {
+  refinePanMode = !refinePanMode;
+  updateRefineZoomControls();
+});
+
+refineCanvas.addEventListener("wheel", (event) => {
+  if (refineOverlay.hidden || !refineCanvas.width) return;
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+    ? 16
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? refineCanvasWrap.clientHeight
+      : 1;
+  const delta = Math.max(-200, Math.min(200, event.deltaY * unit));
+  setRefineZoom(refineZoom * Math.exp(-delta * 0.001), { x: event.clientX, y: event.clientY });
+  event.preventDefault();
+}, { passive: false });
+
+function captureRefinePointer(event) {
+  try {
+    refineCanvas.setPointerCapture(event.pointerId);
+  } catch {
+    // A pointer can already have been released by the time a gesture is cancelled.
+  }
+}
+
+function startRefinePan(event) {
+  refinePanPointerId = event.pointerId;
+  refinePanStart = {
+    x: event.clientX,
+    y: event.clientY,
+    scrollLeft: refineCanvasWrap.scrollLeft,
+    scrollTop: refineCanvasWrap.scrollTop,
+  };
+  refineCanvasWrap.classList.add("is-panning");
+  captureRefinePointer(event);
+}
+
+function stopRefinePan() {
+  refinePanPointerId = null;
+  refinePanStart = null;
+  refineCanvasWrap.classList.remove("is-panning");
+}
+
+function moveRefinePan(event) {
+  if (refinePanPointerId !== event.pointerId || !refinePanStart) return;
+  refineCanvasWrap.scrollLeft = refinePanStart.scrollLeft - (event.clientX - refinePanStart.x);
+  refineCanvasWrap.scrollTop = refinePanStart.scrollTop - (event.clientY - refinePanStart.y);
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+function cancelRefineStrokeForGesture() {
+  let needsRedraw = false;
+  if (retouchDrawing || retouchCurrentStroke) {
+    retouchDrawing = false;
+    retouchCurrentStroke = null;
+    needsRedraw = true;
+    updateRetouchControls();
+  }
+  if (refinePointerDown || refineCurrentStroke) {
+    refinePointerDown = false;
+    refineCurrentStroke = null;
+    refineLastPoint = null;
+    needsRedraw = true;
+  }
+  if (needsRedraw) redrawRefineCanvasBase();
+}
+
+function currentRefinePinch() {
+  const points = [...refineTouchPointers.values()].slice(0, 2);
+  if (points.length < 2) return null;
+  const first = points[0];
+  const second = points[1];
+  return {
+    distance: Math.hypot(second.x - first.x, second.y - first.y),
+    center: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+  };
+}
+
+function beginRefinePinch() {
+  const pinch = currentRefinePinch();
+  if (!pinch) return;
+  refineTouchGestureConsumed = true;
+  refinePinchStart = { distance: Math.max(1, pinch.distance), zoom: refineZoom };
+  if (refinePanPointerId !== null) stopRefinePan();
+  cancelRefineStrokeForGesture();
+}
+
+function handleRefineNavigationPointerDown(event) {
+  if (event.pointerType === "touch") {
+    refineTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    captureRefinePointer(event);
+    if (refineTouchPointers.size >= 2) {
+      if (!refinePinchStart) beginRefinePinch();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (refineTouchGestureConsumed) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+  }
+
+  if (refinePanMode || (event.pointerType !== "touch" && (event.button === 1 || event.button === 2))) {
+    startRefinePan(event);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+function handleRefineNavigationPointerMove(event) {
+  if (event.pointerType === "touch" && refineTouchPointers.has(event.pointerId)) {
+    refineTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (refinePinchStart) {
+      const pinch = currentRefinePinch();
+      if (pinch) {
+        setRefineZoom(
+          refinePinchStart.zoom * (pinch.distance / refinePinchStart.distance),
+          pinch.center,
+        );
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (refineTouchGestureConsumed) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+  }
+  moveRefinePan(event);
+}
+
+function handleRefineNavigationPointerEnd(event) {
+  const wasTouch = event.pointerType === "touch" && refineTouchPointers.has(event.pointerId);
+  const wasConsumed = refineTouchGestureConsumed;
+  const wasPanning = refinePanPointerId === event.pointerId;
+
+  if (wasTouch) {
+    refineTouchPointers.delete(event.pointerId);
+    if (refineTouchPointers.size >= 2) {
+      beginRefinePinch();
+    } else {
+      refinePinchStart = null;
+      if (refineTouchPointers.size === 0) refineTouchGestureConsumed = false;
+      else if (wasConsumed) refineTouchGestureConsumed = true;
+    }
+  }
+  if (wasPanning) stopRefinePan();
+
+  if (wasConsumed || (wasTouch && refineTouchGestureConsumed) || wasPanning) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+refineCanvas.addEventListener("pointerdown", handleRefineNavigationPointerDown, true);
+refineCanvas.addEventListener("pointermove", handleRefineNavigationPointerMove, true);
+refineCanvas.addEventListener("pointerup", handleRefineNavigationPointerEnd, true);
+refineCanvas.addEventListener("pointercancel", handleRefineNavigationPointerEnd, true);
+
+window.addEventListener("resize", () => updateRefineViewport());
+
 function updateRefineStrokeButtons() {
   const hasPending = refineStrokes.length > 0;
   refineApplyBtn.disabled = !hasPending;
@@ -2822,6 +3114,13 @@ singleRefineBtn.addEventListener("click", async () => {
   refineMode = "erase";
   refineRestoreTo = "original";
   refineTool = "brush";
+  refineZoom = REFINE_ZOOM_MIN;
+  refinePanMode = false;
+  refineTouchPointers.clear();
+  refinePinchStart = null;
+  refineTouchGestureConsumed = false;
+  stopRefinePan();
+  updateRefineZoomControls();
   refineBrushPercent = 10;
   refineStrokes = [];
   refineCurrentStroke = null;
@@ -2890,6 +3189,7 @@ singleRefineBtn.addEventListener("click", async () => {
 
     refineCanvas.width = baseImg.naturalWidth;
     refineCanvas.height = baseImg.naturalHeight;
+    fitRefineCanvas();
     retouchFillMode = imageHasMeaningfulTransparency(baseImg) ? "transparent" : "clone";
     for (const el of retouchFillRow.querySelectorAll(".bg-shadow-preset")) {
       el.classList.toggle("active", el.dataset.fill === retouchFillMode);
