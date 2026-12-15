@@ -7,7 +7,7 @@ mod frame;
 mod matte;
 mod models;
 mod refine;
-mod smart;
+mod retouch;
 mod settings;
 mod watermark;
 mod system_usage;
@@ -61,8 +61,8 @@ pub fn run() {
             commands::save_pasted_image,
             commands::preview_refine,
             commands::apply_refine,
-            commands::preview_smart_remove,
-            commands::apply_smart_remove,
+            commands::preview_retouch,
+            commands::apply_retouch,
             commands::undo_refine,
             commands::redo_refine,
             commands::export_refine,

@@ -19,7 +19,7 @@ use crate::frame::{self, FrameSpec};
 use crate::matte::{self, EdgeSpec};
 use crate::models::{self, ModelInfo, ModelSpec};
 use crate::refine::{self, Stroke};
-use crate::smart::{self, FillMode, SmartSpec};
+use crate::retouch::{self, RetouchSpec};
 use crate::settings::{self, Settings};
 use crate::watermark::{self, WatermarkSpec};
 
@@ -755,49 +755,32 @@ pub async fn apply_refine(
         .map_err(|e| format!("background task failed: {e}"))?
 }
 
-/// Finds the object under the user's red mark and returns it highlighted in
-/// red, so the panel can show "here is exactly what I understood" before
-/// anything is removed. Preview resolution only — the real removal happens
-/// at full size in `apply_smart_remove`.
+/// Previews a user-painted removal mask. This is intentionally a separate
+/// two-step flow: the canvas keeps the red selection visible until the user
+/// asks to preview the fill, and the image is not changed until
+/// [`apply_retouch`] is called.
 #[tauri::command]
-pub async fn preview_smart_remove(app: AppHandle, spec: SmartSpec) -> Result<String, String> {
+pub async fn preview_retouch(app: AppHandle, spec: RetouchSpec) -> Result<String, String> {
     let session = last_session(&app)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
         let preview = DynamicImage::ImageRgba8(session.current)
             .resize(PREVIEW_MAX_DIM, PREVIEW_MAX_DIM, FilterType::Triangle)
             .to_rgba8();
-        let region = smart::find_region(&preview, &spec);
-        let touched = region.iter().filter(|v| **v).count();
-        if touched == 0 {
-            return Err("not marked".to_string());
-        }
-        let marked = smart::highlight(&preview, &region);
-        let pct = touched as f64 * 100.0 / (preview.width() as f64 * preview.height() as f64);
-        // The percentage travels to the UI alongside the image so the panel
-        // can say "found 3.4% of the frame" — a sanity check for the user.
-        let url = to_data_url(&DynamicImage::ImageRgba8(marked))?;
-        Ok(format!("{url}|{pct:.2}"))
+        let (edited, _) = retouch::apply(&preview, &spec)?;
+        to_data_url(&DynamicImage::ImageRgba8(edited))
     })
     .await
     .map_err(|e| format!("background task failed: {e}"))?
 }
 
-/// Removes the object under the red mark at full resolution, either to
-/// transparency or by painting it over with surrounding colour. Commits to
-/// the undo stack like any other refine edit.
+/// Applies the reviewed manual mask at full resolution and commits it to
+/// the same Undo/Redo history as brush and edge edits.
 #[tauri::command]
-pub async fn apply_smart_remove(
-    app: AppHandle,
-    spec: SmartSpec,
-    fill_mode: FillMode,
-) -> Result<String, String> {
+pub async fn apply_retouch(app: AppHandle, spec: RetouchSpec) -> Result<String, String> {
     let session = last_session(&app)?;
     let new_current = tauri::async_runtime::spawn_blocking(move || -> Result<RgbaImage, String> {
-        let (out, touched) = smart::remove_marked(&session.current, &spec, fill_mode);
-        if touched == 0 {
-            return Err("not marked".to_string());
-        }
-        Ok(out)
+        let (edited, _) = retouch::apply(&session.current, &spec)?;
+        Ok(edited)
     })
     .await
     .map_err(|e| format!("background task failed: {e}"))??;
