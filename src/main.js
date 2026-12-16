@@ -91,20 +91,22 @@ const compareRange = $("compare-range");
 
 // ---- Refine editor ----
 const refineOverlay = $("refine-editor-overlay");
-const refineCanvasStage = $("refine-canvas-stage");
-const refineMarkOverlay = $("refine-mark-overlay");
 const refineToolRow = $("refine-tool-row");
 const refineBrushPanel = $("refine-brush-panel");
-const refineSmartPanel = $("refine-smart-panel");
-const refineSmartHint = $("refine-smart-hint");
-const smartToleranceInput = $("smart-tolerance");
-const smartToleranceLabel = $("smart-tolerance-label");
-const smartGrowInput = $("smart-grow");
-const smartGrowLabel = $("smart-grow-label");
-const smartStatus = $("smart-status");
-const smartClearBtn = $("smart-clear-btn");
-const smartRemoveBtn = $("smart-remove-btn");
-const smartFillRow = $("smart-fill-row");
+const refineRetouchPanel = $("refine-retouch-panel");
+const refineRetouchHint = $("refine-retouch-hint");
+const retouchMaskModeRow = $("retouch-mask-mode-row");
+const retouchBrushSizeInput = $("retouch-brush-size");
+const retouchBrushSizeLabel = $("retouch-brush-size-label");
+const retouchFillRow = $("retouch-fill-row");
+const retouchFillHint = $("retouch-fill-hint");
+const retouchPickSourceBtn = $("retouch-pick-source-btn");
+const retouchSourceLabel = $("retouch-source-label");
+const retouchStatus = $("retouch-status");
+const retouchUndoStrokeBtn = $("retouch-undo-stroke-btn");
+const retouchClearBtn = $("retouch-clear-btn");
+const retouchPreviewBtn = $("retouch-preview-btn");
+const retouchApplyBtn = $("retouch-apply-btn");
 const refineCanvas = $("refine-canvas");
 const refineLoading = $("refine-loading");
 const refineDoneBtn = $("refine-done-btn");
@@ -122,6 +124,12 @@ const refineRestoreStartThumb = $("refine-restore-start-thumb");
 const refineClearBtn = $("refine-clear-btn");
 const refineApplyBtn = $("refine-apply-btn");
 const refineMaskBtn = $("refine-mask-btn");
+const refineCanvasWrap = $("refine-canvas-wrap");
+const refineZoomOutBtn = $("refine-zoom-out");
+const refineZoomLevel = $("refine-zoom-level");
+const refineZoomInBtn = $("refine-zoom-in");
+const refineZoomFitBtn = $("refine-zoom-fit");
+const refinePanToggleBtn = $("refine-pan-toggle");
 const edgeHint = $("edge-hint");
 const edgeShiftInput = $("edge-shift");
 const edgeSmoothInput = $("edge-smooth");
@@ -388,18 +396,35 @@ let refineStartImg = null; // preloaded "Start" source, for the local live-paint
 let refineSourceImg = null; // whichever of the above matches refineRestoreTo
 let refinePointerDown = false;
 let refineLastPoint = null;
+let refineZoom = 1; // display magnification relative to the fitted view; never changes source resolution
+let refineFitScale = 1;
+let refinePanMode = false;
+let refinePanPointerId = null;
+let refinePanStart = null;
+const refineTouchPointers = new Map();
+let refinePinchStart = null;
+let refineTouchGestureConsumed = false;
 let refinePreviewDebounceTimer = null;
 let refinePreviewRequestId = 0;
 let refineLocked = false; // true while an apply/undo/redo request is in flight
-// --- Smart object removal (the "Remove object" tool) -------------------
-let refineTool = "brush"; // "brush" | "smart"
-let smartStrokes = []; // committed red marks, normalized coords: [{points:[{x,y}]}]
-let smartCurrentStroke = null; // the mark being dragged right now
-let smartFillMode = "transparent"; // "transparent" | "fill"
-let smartPreviewRequestId = 0;
-let smartPreviewTimer = null;
-let smartFound = false; // a preview landed, so "Remove" is allowed
-let smartDrawing = false;
+// Refine tool selection and mask-first manual removal state.
+let refineTool = "brush"; // "brush" | "retouch"
+// Exact user-painted mask, optional clone sample, and separate preview/apply.
+// The red mask is drawn on this offscreen canvas, never baked into the image.
+let retouchStrokes = []; // { points: [{x,y}], radius, erase }
+let retouchCurrentStroke = null;
+let retouchMaskMode = "paint"; // "paint" | "erase"
+let retouchBrushUnits = 10; // tenths of a percent of image diameter
+let retouchFillMode = "transparent"; // "transparent" | "clone"
+let retouchSamplePoint = null; // normalized point; maps to mask centroid
+let retouchPickingSource = false;
+let retouchPreviewImage = null;
+let retouchPreviewRequestId = 0;
+let retouchPreviewReady = false;
+let retouchPreviewShown = false;
+let retouchPreviewing = false;
+let retouchDrawing = false;
+const retouchOverlayCanvas = document.createElement("canvas");
 // Edge sliders, in the sliders' own integer units (each is 0.1% of the
 // image's longer side - see `currentEdgeSpec`). Non-zero means an edge
 // adjustment is previewed on the canvas but not yet applied.
@@ -1937,10 +1962,30 @@ function loadImage(src) {
   });
 }
 
+function imageHasMeaningfulTransparency(img) {
+  const probe = document.createElement("canvas");
+  probe.width = 64;
+  probe.height = 64;
+  const ctx = probe.getContext("2d", { willReadFrequently: true });
+  ctx.clearRect(0, 0, probe.width, probe.height);
+  ctx.drawImage(img, 0, 0, probe.width, probe.height);
+  const data = ctx.getImageData(0, 0, probe.width, probe.height).data;
+  let transparent = 0;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 245) transparent++;
+  }
+  return transparent > probe.width * probe.height * 0.01;
+}
+
 function redrawRefineCanvasBase(img = refineBaseImg) {
   const ctx = refineCanvas.getContext("2d");
   ctx.clearRect(0, 0, refineCanvas.width, refineCanvas.height);
-  if (img) ctx.drawImage(img, 0, 0, refineCanvas.width, refineCanvas.height);
+  const displayImg =
+    refineTool === "retouch" && retouchPreviewShown && retouchPreviewImage
+      ? retouchPreviewImage
+      : img;
+  if (displayImg) ctx.drawImage(displayImg, 0, 0, refineCanvas.width, refineCanvas.height);
+  if (refineTool === "retouch" && !retouchPreviewShown) drawRetouchOverlay(ctx);
 }
 
 /**
@@ -1990,6 +2035,284 @@ function canvasPointFromEvent(event) {
   };
 }
 
+const REFINE_ZOOM_MIN = 1;
+const REFINE_ZOOM_MAX = 8;
+const REFINE_ZOOM_STEP = 1.25;
+
+function refineViewportCenterPoint() {
+  const rect = refineCanvasWrap.getBoundingClientRect();
+  return {
+    x: rect.left + refineCanvasWrap.clientLeft + refineCanvasWrap.clientWidth / 2,
+    y: rect.top + refineCanvasWrap.clientTop + refineCanvasWrap.clientHeight / 2,
+  };
+}
+
+function updateRefineZoomControls() {
+  const atFit = refineZoom <= REFINE_ZOOM_MIN + 0.001;
+  refineZoomLevel.textContent = atFit ? "Fit" : `${Math.round(refineZoom * 100)}%`;
+  refineZoomOutBtn.disabled = atFit;
+  refineZoomInBtn.disabled = refineZoom >= REFINE_ZOOM_MAX - 0.001;
+  refinePanToggleBtn.setAttribute("aria-pressed", String(refinePanMode));
+  refinePanToggleBtn.classList.toggle("active", refinePanMode);
+  refineCanvasWrap.classList.toggle("is-pan-mode", refinePanMode);
+}
+
+function calculateRefineFitScale() {
+  if (!refineCanvas.width || !refineCanvas.height) return 1;
+  const styles = getComputedStyle(refineCanvasWrap);
+  const horizontalPadding =
+    (Number.parseFloat(styles.paddingLeft) || 0) + (Number.parseFloat(styles.paddingRight) || 0);
+  const verticalPadding =
+    (Number.parseFloat(styles.paddingTop) || 0) + (Number.parseFloat(styles.paddingBottom) || 0);
+  const availableWidth = Math.max(1, refineCanvasWrap.clientWidth - horizontalPadding);
+  const availableHeight = Math.max(1, refineCanvasWrap.clientHeight - verticalPadding);
+  const mobileHeightLimit = window.innerHeight * 0.45 - 110;
+  const imageHeightLimit = window.matchMedia("(max-width: 720px)").matches
+    ? Math.max(1, mobileHeightLimit)
+    : Math.max(1, window.innerHeight * 0.68);
+  return Math.min(
+    1,
+    availableWidth / refineCanvas.width,
+    availableHeight / refineCanvas.height,
+    imageHeightLimit / refineCanvas.height,
+  );
+}
+
+function applyRefineCanvasDisplaySize() {
+  if (!refineCanvas.width || !refineCanvas.height) return;
+  const scale = Math.max(0.001, refineFitScale * refineZoom);
+  // CSS size alone changes the view. The canvas backing dimensions (and all
+  // normalized brush/mask coordinates) remain at the source image resolution.
+  refineCanvas.style.width = `${refineCanvas.width * scale}px`;
+  refineCanvas.style.height = `${refineCanvas.height * scale}px`;
+}
+
+function keepRefineImagePointAt(anchor, normalizedPoint) {
+  if (!anchor || !normalizedPoint) return;
+  const rect = refineCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  refineCanvasWrap.scrollLeft += rect.left + normalizedPoint.x * rect.width - anchor.x;
+  refineCanvasWrap.scrollTop += rect.top + normalizedPoint.y * rect.height - anchor.y;
+}
+
+function setRefineZoom(nextZoom, anchor = refineViewportCenterPoint()) {
+  const clampedZoom = Math.min(REFINE_ZOOM_MAX, Math.max(REFINE_ZOOM_MIN, nextZoom));
+  if (Math.abs(clampedZoom - refineZoom) < 0.001) return;
+
+  const rect = refineCanvas.getBoundingClientRect();
+  const normalizedPoint = rect.width && rect.height
+    ? {
+        x: Math.max(0, Math.min(1, (anchor.x - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (anchor.y - rect.top) / rect.height)),
+      }
+    : null;
+  refineZoom = clampedZoom;
+  applyRefineCanvasDisplaySize();
+  keepRefineImagePointAt(anchor, normalizedPoint);
+  updateRefineZoomControls();
+}
+
+function updateRefineViewport({ preserveCenter = true } = {}) {
+  if (refineOverlay.hidden || !refineCanvas.width || !refineCanvas.height) return;
+  const anchor = preserveCenter ? refineViewportCenterPoint() : null;
+  const rect = refineCanvas.getBoundingClientRect();
+  const normalizedPoint = anchor && rect.width && rect.height
+    ? {
+        x: Math.max(0, Math.min(1, (anchor.x - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (anchor.y - rect.top) / rect.height)),
+      }
+    : null;
+  refineFitScale = calculateRefineFitScale();
+  applyRefineCanvasDisplaySize();
+  keepRefineImagePointAt(anchor, normalizedPoint);
+  updateRefineZoomControls();
+}
+
+function fitRefineCanvas() {
+  refineZoom = REFINE_ZOOM_MIN;
+  refinePanMode = false;
+  if (refineCanvas.width && refineCanvas.height) {
+    refineFitScale = calculateRefineFitScale();
+    applyRefineCanvasDisplaySize();
+    refineCanvasWrap.scrollLeft = 0;
+    refineCanvasWrap.scrollTop = 0;
+  }
+  updateRefineZoomControls();
+}
+
+refineZoomOutBtn.addEventListener("click", () => {
+  setRefineZoom(refineZoom / REFINE_ZOOM_STEP);
+});
+refineZoomInBtn.addEventListener("click", () => {
+  setRefineZoom(refineZoom * REFINE_ZOOM_STEP);
+});
+refineZoomFitBtn.addEventListener("click", fitRefineCanvas);
+refinePanToggleBtn.addEventListener("click", () => {
+  refinePanMode = !refinePanMode;
+  updateRefineZoomControls();
+});
+
+refineCanvas.addEventListener("wheel", (event) => {
+  if (refineOverlay.hidden || !refineCanvas.width) return;
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+    ? 16
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? refineCanvasWrap.clientHeight
+      : 1;
+  const delta = Math.max(-200, Math.min(200, event.deltaY * unit));
+  setRefineZoom(refineZoom * Math.exp(-delta * 0.001), { x: event.clientX, y: event.clientY });
+  event.preventDefault();
+}, { passive: false });
+
+function captureRefinePointer(event) {
+  try {
+    refineCanvas.setPointerCapture(event.pointerId);
+  } catch {
+    // A pointer can already have been released by the time a gesture is cancelled.
+  }
+}
+
+function startRefinePan(event) {
+  refinePanPointerId = event.pointerId;
+  refinePanStart = {
+    x: event.clientX,
+    y: event.clientY,
+    scrollLeft: refineCanvasWrap.scrollLeft,
+    scrollTop: refineCanvasWrap.scrollTop,
+  };
+  refineCanvasWrap.classList.add("is-panning");
+  captureRefinePointer(event);
+}
+
+function stopRefinePan() {
+  refinePanPointerId = null;
+  refinePanStart = null;
+  refineCanvasWrap.classList.remove("is-panning");
+}
+
+function moveRefinePan(event) {
+  if (refinePanPointerId !== event.pointerId || !refinePanStart) return;
+  refineCanvasWrap.scrollLeft = refinePanStart.scrollLeft - (event.clientX - refinePanStart.x);
+  refineCanvasWrap.scrollTop = refinePanStart.scrollTop - (event.clientY - refinePanStart.y);
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+function cancelRefineStrokeForGesture() {
+  let needsRedraw = false;
+  if (retouchDrawing || retouchCurrentStroke) {
+    retouchDrawing = false;
+    retouchCurrentStroke = null;
+    needsRedraw = true;
+    updateRetouchControls();
+  }
+  if (refinePointerDown || refineCurrentStroke) {
+    refinePointerDown = false;
+    refineCurrentStroke = null;
+    refineLastPoint = null;
+    needsRedraw = true;
+  }
+  if (needsRedraw) redrawRefineCanvasBase();
+}
+
+function currentRefinePinch() {
+  const points = [...refineTouchPointers.values()].slice(0, 2);
+  if (points.length < 2) return null;
+  const first = points[0];
+  const second = points[1];
+  return {
+    distance: Math.hypot(second.x - first.x, second.y - first.y),
+    center: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+  };
+}
+
+function beginRefinePinch() {
+  const pinch = currentRefinePinch();
+  if (!pinch) return;
+  refineTouchGestureConsumed = true;
+  refinePinchStart = { distance: Math.max(1, pinch.distance), zoom: refineZoom };
+  if (refinePanPointerId !== null) stopRefinePan();
+  cancelRefineStrokeForGesture();
+}
+
+function handleRefineNavigationPointerDown(event) {
+  if (event.pointerType === "touch") {
+    refineTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    captureRefinePointer(event);
+    if (refineTouchPointers.size >= 2) {
+      if (!refinePinchStart) beginRefinePinch();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (refineTouchGestureConsumed) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+  }
+
+  if (refinePanMode || (event.pointerType !== "touch" && (event.button === 1 || event.button === 2))) {
+    startRefinePan(event);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+function handleRefineNavigationPointerMove(event) {
+  if (event.pointerType === "touch" && refineTouchPointers.has(event.pointerId)) {
+    refineTouchPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (refinePinchStart) {
+      const pinch = currentRefinePinch();
+      if (pinch) {
+        setRefineZoom(
+          refinePinchStart.zoom * (pinch.distance / refinePinchStart.distance),
+          pinch.center,
+        );
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (refineTouchGestureConsumed) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+  }
+  moveRefinePan(event);
+}
+
+function handleRefineNavigationPointerEnd(event) {
+  const wasTouch = event.pointerType === "touch" && refineTouchPointers.has(event.pointerId);
+  const wasConsumed = refineTouchGestureConsumed;
+  const wasPanning = refinePanPointerId === event.pointerId;
+
+  if (wasTouch) {
+    refineTouchPointers.delete(event.pointerId);
+    if (refineTouchPointers.size >= 2) {
+      beginRefinePinch();
+    } else {
+      refinePinchStart = null;
+      if (refineTouchPointers.size === 0) refineTouchGestureConsumed = false;
+      else if (wasConsumed) refineTouchGestureConsumed = true;
+    }
+  }
+  if (wasPanning) stopRefinePan();
+
+  if (wasConsumed || (wasTouch && refineTouchGestureConsumed) || wasPanning) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+refineCanvas.addEventListener("pointerdown", handleRefineNavigationPointerDown, true);
+refineCanvas.addEventListener("pointermove", handleRefineNavigationPointerMove, true);
+refineCanvas.addEventListener("pointerup", handleRefineNavigationPointerEnd, true);
+refineCanvas.addEventListener("pointercancel", handleRefineNavigationPointerEnd, true);
+
+window.addEventListener("resize", () => updateRefineViewport());
+
 function updateRefineStrokeButtons() {
   const hasPending = refineStrokes.length > 0;
   refineApplyBtn.disabled = !hasPending;
@@ -2001,6 +2324,7 @@ function updateRefineStrokeButtons() {
 function updateRefineControls() {
   updateRefineStrokeButtons();
   updateRefineUndoRedoButtons();
+  updateRetouchControls();
 }
 
 function updateRefineUndoRedoButtons() {
@@ -2008,130 +2332,246 @@ function updateRefineUndoRedoButtons() {
   refineRedoBtn.disabled = refineRedoDepth <= 0;
 }
 
-// ---------------------------------------------------------------------
-// Smart object removal — the "Remove object" tool of the refine panel
-// ---------------------------------------------------------------------
+/** Paints the reversible red manual mask above the image, then composites it. */
+function drawRetouchOverlay(imageCtx) {
+  const canvas = retouchOverlayCanvas;
+  if (canvas.width !== refineCanvas.width || canvas.height !== refineCanvas.height) {
+    canvas.width = refineCanvas.width;
+    canvas.height = refineCanvas.height;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const all = retouchCurrentStroke ? [...retouchStrokes, retouchCurrentStroke] : retouchStrokes;
+  const longSide = Math.max(canvas.width, canvas.height);
 
-/** Redraws the red marks above the canvas, in canvas pixel coordinates. */
-function redrawSmartMarks() {
-  if (!refineMarkOverlay) return;
-  const all = smartCurrentStroke ? [...smartStrokes, smartCurrentStroke] : smartStrokes;
-  refineMarkOverlay.setAttribute("viewBox", `0 0 ${refineCanvas.width} ${refineCanvas.height}`);
-  refineMarkOverlay.innerHTML = all
-    .map((stroke) => {
-      const d = stroke.points
-        .map((p, i) => {
-          const x = p.x * refineCanvas.width;
-          const y = p.y * refineCanvas.height;
-          return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-        })
-        .join(" ");
-      // A single tap still needs to be visible.
-      return `<path d="${d || "M0 0"}" />`;
-    })
-    .join("");
-  refineMarkOverlay.hidden = all.length === 0;
+  for (const stroke of all) {
+    if (!stroke.points.length) continue;
+    ctx.save();
+    ctx.globalCompositeOperation = stroke.erase ? "destination-out" : "source-over";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const radius = Math.max(1, stroke.radius * longSide);
+    const feather = Math.max(1, Math.min(5, radius * 0.12));
+    const first = stroke.points[0];
+    const drawPass = (lineWidth, opacity) => {
+      ctx.globalAlpha = opacity;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      if (stroke.points.length === 1) {
+        ctx.arc(first.x * canvas.width, first.y * canvas.height, lineWidth / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.moveTo(first.x * canvas.width, first.y * canvas.height);
+        for (const point of stroke.points.slice(1)) {
+          ctx.lineTo(point.x * canvas.width, point.y * canvas.height);
+        }
+        ctx.stroke();
+      }
+    };
+    ctx.strokeStyle = stroke.erase ? "rgba(0,0,0,1)" : "#ff2d55";
+    ctx.fillStyle = stroke.erase ? "rgba(0,0,0,1)" : "#ff2d55";
+    // A light outer ring makes the backend's soft mask fringe visible; the
+    // stronger inner pass shows the fully selected core.
+    drawPass(2 * (radius + feather), stroke.erase ? 0.45 : 0.18);
+    drawPass(2 * radius, stroke.erase ? 1 : 0.48);
+    ctx.restore();
+  }
+
+  if (retouchSamplePoint && retouchFillMode === "clone") {
+    const x = retouchSamplePoint.x * canvas.width;
+    const y = retouchSamplePoint.y * canvas.height;
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#2ad4ff";
+    ctx.fillStyle = "rgba(42,212,255,0.16)";
+    ctx.beginPath();
+    ctx.arc(x, y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 13, y);
+    ctx.lineTo(x + 13, y);
+    ctx.moveTo(x, y - 13);
+    ctx.lineTo(x, y + 13);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  imageCtx.drawImage(canvas, 0, 0);
 }
 
-function smartSpecFromMarks() {
+function retouchSpecFromSelection() {
   return {
-    seeds: smartStrokes.map((s) => s.points.map((p) => ({ x: p.x, y: p.y }))),
-    tolerance: Number(smartToleranceInput.value),
-    growPct: Number(smartGrowInput.value) / 10,
-    maxAreaPct: 45,
+    strokes: retouchStrokes.map((stroke) => ({
+      points: stroke.points.map((point) => ({ x: point.x, y: point.y })),
+      radius: stroke.radius,
+      erase: stroke.erase,
+    })),
+    fillMode: retouchFillMode,
+    samplePoint: retouchSamplePoint ? { ...retouchSamplePoint } : null,
   };
 }
 
-function toleranceWord(v) {
-  if (v >= 75) return "High";
-  if (v >= 45) return "Medium";
-  return "Low";
+function retouchBrushRadiusFraction() {
+  // Slider units are tenths of a percent of the image diameter; the backend
+  // stores radius as a fraction of the image's longer side.
+  return retouchBrushUnits / 2000;
 }
 
-function updateSmartLabels() {
-  smartToleranceLabel.textContent = toleranceWord(Number(smartToleranceInput.value));
-  smartGrowLabel.textContent = `${(Number(smartGrowInput.value) / 10).toFixed(1)}%`;
+function updateRetouchBrushLabel() {
+  retouchBrushSizeLabel.textContent = `${(retouchBrushUnits / 10).toFixed(1)}%`;
 }
 
-function setSmartStatus(text, isError = false) {
-  smartStatus.textContent = text;
-  smartStatus.style.color = isError ? "var(--danger, #d33)" : "";
+function setRetouchStatus(text, isError = false) {
+  retouchStatus.textContent = text;
+  retouchStatus.style.color = isError ? "var(--danger, #d33)" : "";
 }
 
-function updateSmartButtons() {
-  const hasMarks = smartStrokes.length > 0;
-  smartClearBtn.disabled = !hasMarks || refineLocked;
-  smartRemoveBtn.disabled = !hasMarks || !smartFound || refineLocked;
-}
+function updateRetouchControls() {
+  const hasMask = retouchStrokes.length > 0;
+  const canPreview =
+    hasMask &&
+    !retouchDrawing &&
+    !retouchCurrentStroke &&
+    (retouchFillMode !== "clone" || Boolean(retouchSamplePoint)) &&
+    !retouchPickingSource &&
+    !retouchPreviewing &&
+    !busy &&
+    !refineLocked &&
+    !edgePending();
 
-/** Sends the marks to the backend and shows what it understood, in red. */
-function scheduleSmartPreview() {
-  clearTimeout(smartPreviewTimer);
-  smartPreviewTimer = setTimeout(runSmartPreview, 220);
-}
-
-async function runSmartPreview() {
-  if (smartStrokes.length === 0) return;
-  const requestId = ++smartPreviewRequestId;
-  refineLoading.hidden = false;
-  const spec = smartSpecFromMarks();
-  try {
-    const payload = await invoke("preview_smart_remove", { spec });
-    if (requestId !== smartPreviewRequestId) return;
-    const [dataUrl, pctText] = payload.split("|");
-    refineBaseImg = await loadImage(dataUrl);
-    redrawRefineCanvasBase();
-    smartFound = true;
-    const pct = Number(pctText);
-    setSmartStatus(
-      pct < 0.05
-        ? "Found almost nothing — raise the accuracy slider a little."
-        : `Found ${pct.toFixed(1)}% of the photo. Remove it?`,
-      pct < 0.05
-    );
-  } catch (err) {
-    if (requestId !== smartPreviewRequestId) return;
-    smartFound = false;
-    setSmartStatus("Nothing found under the mark — try a slightly bigger mark.", true);
-    void err;
-  } finally {
-    if (requestId === smartPreviewRequestId) refineLoading.hidden = true;
-    updateSmartButtons();
+  retouchUndoStrokeBtn.disabled = !hasMask || busy || refineLocked;
+  retouchClearBtn.disabled = (!hasMask && !retouchSamplePoint && !retouchPickingSource) || busy || refineLocked;
+  retouchPickSourceBtn.disabled = retouchFillMode !== "clone" || busy || refineLocked;
+  retouchPickSourceBtn.textContent = retouchPickingSource ? "Cancel source" : "Pick clone source";
+  retouchSourceLabel.textContent = retouchSamplePoint
+    ? "Source selected · Alt-click to change"
+    : "No source selected";
+  retouchPreviewBtn.disabled = !canPreview;
+  retouchPreviewBtn.textContent = retouchPreviewShown
+    ? "Back to mask"
+    : retouchPreviewReady
+      ? "Show preview"
+      : "Preview fill";
+  retouchApplyBtn.disabled =
+    !retouchPreviewReady || retouchDrawing || Boolean(retouchCurrentStroke) || retouchPreviewing || busy || refineLocked;
+  retouchBrushSizeInput.disabled = busy || refineLocked;
+  for (const el of retouchMaskModeRow.querySelectorAll(".bg-shadow-preset")) {
+    el.disabled = busy || refineLocked;
+    el.classList.toggle("active", el.dataset.maskMode === retouchMaskMode);
   }
+  for (const el of retouchFillRow.querySelectorAll(".bg-shadow-preset")) {
+    el.disabled = busy || refineLocked;
+    el.classList.toggle("active", el.dataset.fill === retouchFillMode);
+  }
+  retouchFillHint.textContent = retouchFillMode === "transparent"
+    ? "Transparent clears only the marked pixels; an overlap with clothing becomes a hole. Best for details against the transparent background."
+    : "Alt-click a clean source. Its translated patch fills the mask; mismatched texture or light can show a seam, so inspect the preview. Work on one object at a time.";
+  updateEdgeControls();
 }
 
-function clearSmartMarks({ keepHighlight = false } = {}) {
-  clearTimeout(smartPreviewTimer);
-  smartPreviewRequestId++;
-  smartStrokes = [];
-  smartCurrentStroke = null;
-  smartFound = false;
-  redrawSmartMarks();
-  updateSmartButtons();
-  if (!keepHighlight) {
+/** Drops a stale preview while keeping the current hand-painted mask. */
+function invalidateRetouchPreview({ redraw = true } = {}) {
+  retouchPreviewRequestId++;
+  retouchPreviewing = false;
+  retouchPreviewImage = null;
+  retouchPreviewReady = false;
+  retouchPreviewShown = false;
+  refineLoading.hidden = true;
+  if (redraw) redrawRefineCanvasBase();
+  updateRetouchControls();
+}
+
+function clearRetouchSelection({ statusText = "Paint over the object; red shows the mask." } = {}) {
+  retouchStrokes = [];
+  retouchCurrentStroke = null;
+  retouchSamplePoint = null;
+  retouchPickingSource = false;
+  invalidateRetouchPreview({ redraw: false });
+  redrawRefineCanvasBase();
+  setRetouchStatus(statusText);
+  updateRetouchControls();
+}
+
+function showRetouchMask() {
+  retouchPreviewShown = false;
+  redrawRefineCanvasBase();
+  setRetouchStatus(
+    retouchPreviewReady
+      ? "Mask shown. Adjust it if needed, then preview again before removing."
+      : "Paint over the object; red shows the mask."
+  );
+  updateRetouchControls();
+}
+
+function scheduleRetouchPreview() {
+  if (retouchStrokes.length === 0) return;
+  if (retouchFillMode === "clone" && !retouchSamplePoint) {
+    setRetouchStatus("Alt-click a clean source area, or use Pick clone source.", true);
+    updateRetouchControls();
+    return;
+  }
+  void runRetouchPreview();
+}
+
+async function runRetouchPreview() {
+  if (retouchStrokes.length === 0 || busy || refineLocked || retouchPreviewing || edgePending()) return;
+  if (retouchFillMode === "clone" && !retouchSamplePoint) {
+    setRetouchStatus("Choose a clean clone source first.", true);
+    updateRetouchControls();
+    return;
+  }
+  const requestId = ++retouchPreviewRequestId;
+  retouchPreviewing = true;
+  refineLoading.hidden = false;
+  updateRetouchControls();
+  try {
+    const dataUrl = await invoke("preview_retouch", { spec: retouchSpecFromSelection() });
+    if (requestId !== retouchPreviewRequestId) return;
+    const img = await loadImage(dataUrl);
+    if (requestId !== retouchPreviewRequestId) return;
+    retouchPreviewImage = img;
+    retouchPreviewReady = true;
+    retouchPreviewShown = true;
     redrawRefineCanvasBase();
-    setSmartStatus("Draw a red mark over the detail you want gone.");
+    setRetouchStatus("Preview ready. Check the clothing edge and the fill before you remove it.");
+  } catch (err) {
+    if (requestId !== retouchPreviewRequestId) return;
+    retouchPreviewImage = null;
+    retouchPreviewReady = false;
+    retouchPreviewShown = false;
+    redrawRefineCanvasBase();
+    setRetouchStatus(`Preview failed: ${err}`, true);
+  } finally {
+    if (requestId === retouchPreviewRequestId) {
+      retouchPreviewing = false;
+      refineLoading.hidden = true;
+      updateRetouchControls();
+    }
   }
 }
 
 function setRefineTool(tool) {
-  if (refineLocked) return;
+  if (refineLocked || (tool !== "brush" && tool !== "retouch")) return;
   refineTool = tool;
   for (const el of refineToolRow.querySelectorAll(".bg-shadow-preset")) {
     el.classList.toggle("active", el.dataset.tool === tool);
   }
   refineBrushPanel.hidden = tool !== "brush";
-  refineSmartPanel.hidden = tool !== "smart";
-  refineSmartHint.hidden = tool !== "smart";
-  refineCanvasStage.classList.toggle("smart-mode", tool === "smart");
-  if (tool === "smart") {
-    // A pending brush stroke would be applied in the wrong mode; commit it.
-    if (refineStrokes.length > 0) applyPendingStrokes();
-    redrawSmartMarks();
-  } else {
-    clearSmartMarks();
+  refineRetouchPanel.hidden = tool !== "retouch";
+  refineRetouchHint.hidden = tool !== "retouch";
+
+  if (tool !== "brush" && refineStrokes.length > 0) {
+    // Do not silently reinterpret pending brush strokes after a tool switch.
+    void applyPendingStrokes();
   }
-  updateSmartButtons();
+  if (tool === "retouch") {
+    redrawRefineCanvasBase();
+  } else {
+    clearRetouchSelection({ statusText: "Manual mask cleared when switching tools." });
+  }
+  updateRetouchControls();
 }
 
 refineToolRow.addEventListener("click", (event) => {
@@ -2140,46 +2580,103 @@ refineToolRow.addEventListener("click", (event) => {
   setRefineTool(btn.dataset.tool);
 });
 
-smartFillRow.addEventListener("click", (event) => {
+
+retouchBrushSizeInput.addEventListener("input", () => {
+  retouchBrushUnits = Number(retouchBrushSizeInput.value);
+  updateRetouchBrushLabel();
+});
+
+retouchMaskModeRow.addEventListener("click", (event) => {
   const btn = event.target.closest(".bg-shadow-preset");
   if (!btn || btn.disabled) return;
-  smartFillMode = btn.dataset.fill;
-  for (const el of smartFillRow.querySelectorAll(".bg-shadow-preset")) {
+  retouchMaskMode = btn.dataset.maskMode;
+  for (const el of retouchMaskModeRow.querySelectorAll(".bg-shadow-preset")) {
     el.classList.toggle("active", el === btn);
   }
+  if (retouchPreviewShown) showRetouchMask();
+  setRetouchStatus(
+    retouchMaskMode === "paint"
+      ? "Paint over the unwanted part; keep the red mask off the clothes."
+      : "Erase the red mask where it overlaps clothing or another area to keep."
+  );
 });
 
-for (const input of [smartToleranceInput, smartGrowInput]) {
-  input.addEventListener("input", () => {
-    updateSmartLabels();
-    if (smartStrokes.length > 0) scheduleSmartPreview();
-  });
-}
-
-smartClearBtn.addEventListener("click", () => {
-  clearSmartMarks();
+retouchFillRow.addEventListener("click", (event) => {
+  const btn = event.target.closest(".bg-shadow-preset");
+  if (!btn || btn.disabled || btn.dataset.fill === retouchFillMode) return;
+  retouchFillMode = btn.dataset.fill;
+  retouchPickingSource = false;
+  invalidateRetouchPreview();
+  setRetouchStatus(
+    retouchFillMode === "transparent"
+      ? "The selected pixels will become transparent. Preview and inspect the red mask first."
+      : retouchSamplePoint
+        ? "Source selected. The sample maps to the center of this mask."
+        : "Alt-click a clean source area, or use Pick clone source."
+  );
 });
 
-smartRemoveBtn.addEventListener("click", async () => {
-  if (smartStrokes.length === 0 || busy || refineLocked) return;
+retouchPickSourceBtn.addEventListener("click", () => {
+  if (retouchFillMode !== "clone" || busy || refineLocked) return;
+  retouchPickingSource = !retouchPickingSource;
+  if (retouchPickingSource) {
+    invalidateRetouchPreview();
+    setRetouchStatus("Click a clean area of the image to sample. Alt-click also works.");
+  } else {
+    setRetouchStatus(retouchSamplePoint ? "Clone source kept." : "Source selection cancelled.");
+  }
+  updateRetouchControls();
+});
+
+retouchUndoStrokeBtn.addEventListener("click", () => {
+  if (!retouchStrokes.length || busy || refineLocked) return;
+  retouchStrokes.pop();
+  invalidateRetouchPreview();
+  setRetouchStatus(retouchStrokes.length ? "Last mask stroke undone." : "Mask is empty; paint the object again.");
+});
+
+retouchClearBtn.addEventListener("click", () => {
+  if (busy || refineLocked) return;
+  clearRetouchSelection({ statusText: "Mask cleared. Paint over the unwanted part." });
+});
+
+retouchPreviewBtn.addEventListener("click", () => {
+  if (retouchPreviewShown && retouchPreviewReady) {
+    showRetouchMask();
+    return;
+  }
+  if (retouchPreviewReady && retouchPreviewImage) {
+    retouchPreviewShown = true;
+    redrawRefineCanvasBase();
+    setRetouchStatus("Preview shown. Check the clothing edge and fill before removing it.");
+    updateRetouchControls();
+    return;
+  }
+  void runRetouchPreview();
+});
+
+retouchApplyBtn.addEventListener("click", async () => {
+  if (!retouchPreviewReady || busy || refineLocked) return;
+  const spec = retouchSpecFromSelection();
+  retouchPreviewRequestId++;
+  retouchPreviewing = false;
   setBusy(true);
   refineLocked = true;
-  updateSmartButtons();
   refineLoading.hidden = false;
+  updateRetouchControls();
   try {
-    const spec = smartSpecFromMarks();
-    const dataUrl = await invoke("apply_smart_remove", { spec, fillMode: smartFillMode });
+    const dataUrl = await invoke("apply_retouch", { spec });
     refineUndoDepth = Math.min(refineUndoDepth + 1, 15);
     refineRedoDepth = 0;
     refineBaseImg = await loadImage(dataUrl);
     if (typeof previewAfter !== "undefined" && previewAfter) previewAfter.src = dataUrl;
-    clearSmartMarks({ keepHighlight: false });
+    clearRetouchSelection({ statusText: "Object removed. Undo is available if you want to compare." });
     redrawRefineCanvasBase();
     setStatus("Object removed.");
     showToast("Object removed", { duration: 2200 });
   } catch (err) {
     setStatus(`Failed: ${err}`);
-    setSmartStatus(`Could not remove: ${err}`, true);
+    setRetouchStatus(`Could not remove: ${err}`, true);
   } finally {
     refineLoading.hidden = true;
     refineLocked = false;
@@ -2188,53 +2685,72 @@ smartRemoveBtn.addEventListener("click", async () => {
   }
 });
 
-function smartPointFromEvent(event) {
+function retouchPointFromEvent(event) {
   const p = canvasPointFromEvent(event);
-  return { x: p.x / refineCanvas.width, y: p.y / refineCanvas.height };
+  return {
+    x: Math.max(0, Math.min(1, p.x / refineCanvas.width)),
+    y: Math.max(0, Math.min(1, p.y / refineCanvas.height)),
+  };
 }
 
 refineCanvas.addEventListener("pointerdown", (event) => {
-  if (refineTool !== "smart" || refineLocked || edgePending()) return;
-  smartDrawing = true;
+  if (refineTool !== "retouch" || refineLocked || edgePending()) return;
+  if (retouchFillMode === "clone" && (retouchPickingSource || event.altKey)) {
+    retouchSamplePoint = retouchPointFromEvent(event);
+    retouchPickingSource = false;
+    invalidateRetouchPreview();
+    setRetouchStatus("Source selected. It will map to the center of the painted mask.");
+    event.preventDefault();
+    return;
+  }
+  if (retouchPreviewShown) invalidateRetouchPreview();
+  retouchDrawing = true;
   refineCanvas.setPointerCapture(event.pointerId);
-  smartCurrentStroke = { points: [smartPointFromEvent(event)] };
-  redrawSmartMarks();
+  const p = retouchPointFromEvent(event);
+  retouchCurrentStroke = {
+    points: [p],
+    radius: retouchBrushRadiusFraction(),
+    erase: retouchMaskMode === "erase",
+  };
+  redrawRefineCanvasBase();
+  updateRetouchControls();
   event.preventDefault();
 });
 
 refineCanvas.addEventListener("pointermove", (event) => {
-  if (!smartDrawing || !smartCurrentStroke) return;
-  const p = smartPointFromEvent(event);
-  const last = smartCurrentStroke.points[smartCurrentStroke.points.length - 1];
-  // Thin the polyline: 0.5% of the frame between samples is plenty for a
-  // seed mark and keeps the payload small.
-  if (Math.hypot(p.x - last.x, p.y - last.y) < 0.005) return;
-  smartCurrentStroke.points.push(p);
-  redrawSmartMarks();
+  if (!retouchDrawing || !retouchCurrentStroke) return;
+  const p = retouchPointFromEvent(event);
+  const last = retouchCurrentStroke.points[retouchCurrentStroke.points.length - 1];
+  if (Math.hypot(p.x - last.x, p.y - last.y) < 0.0015) return;
+  retouchCurrentStroke.points.push(p);
+  redrawRefineCanvasBase();
 });
 
-function endSmartStroke() {
-  if (!smartDrawing) return;
-  smartDrawing = false;
-  if (smartCurrentStroke && smartCurrentStroke.points.length > 0) {
-    smartStrokes.push(smartCurrentStroke);
-    smartCurrentStroke = null;
-    redrawSmartMarks();
-    updateSmartButtons();
-    scheduleSmartPreview();
+function endRetouchStroke() {
+  if (!retouchDrawing) return;
+  retouchDrawing = false;
+  if (retouchCurrentStroke && retouchCurrentStroke.points.length > 0) {
+    retouchStrokes.push(retouchCurrentStroke);
+    retouchCurrentStroke = null;
+    invalidateRetouchPreview();
+    setRetouchStatus(
+      retouchFillMode === "clone" && !retouchSamplePoint
+        ? "Mask updated. Alt-click a clean source before previewing."
+        : "Mask updated. Preview the fill and inspect the edges."
+    );
   }
 }
 
-refineCanvas.addEventListener("pointerup", endSmartStroke);
-refineCanvas.addEventListener("pointercancel", endSmartStroke);
-document.addEventListener("pointerup", endSmartStroke);
-document.addEventListener("pointercancel", endSmartStroke);
+refineCanvas.addEventListener("pointerup", endRetouchStroke);
+refineCanvas.addEventListener("pointercancel", endRetouchStroke);
+document.addEventListener("pointerup", endRetouchStroke);
+document.addEventListener("pointercancel", endRetouchStroke);
 
-updateSmartLabels();
+updateRetouchBrushLabel();
 
 refineCanvas.addEventListener("pointerdown", (event) => {
   // An un-applied edge adjustment owns the canvas until it's applied or reset.
-  if (refineLocked || edgePending() || refineTool === "smart") return;
+  if (refineLocked || edgePending() || refineTool !== "brush") return;
   refinePointerDown = true;
   refineCanvas.setPointerCapture(event.pointerId);
   const p = canvasPointFromEvent(event);
@@ -2356,14 +2872,14 @@ function renderEdgeLabels() {
  * painting is in turn blocked while an edge adjustment is pending.
  */
 function updateEdgeControls() {
-  const hasStrokes = refineStrokes.length > 0;
+  const hasStrokes = refineStrokes.length > 0 || retouchStrokes.length > 0;
   const disabled = hasStrokes || refineLocked;
   for (const el of [edgeShiftInput, edgeSmoothInput, edgeFeatherInput]) el.disabled = disabled;
   const pending = edgePending();
   edgeApplyBtn.disabled = disabled || !pending;
   edgeResetBtn.disabled = disabled || !pending;
   if (hasStrokes) {
-    edgeHint.textContent = "Apply or clear your brush strokes first to adjust the edge.";
+    edgeHint.textContent = "Finish or clear the current brush/mask edit before adjusting the edge.";
   } else if (pending) {
     edgeHint.textContent = "Apply or reset this adjustment before painting again.";
   } else {
@@ -2597,15 +3113,51 @@ refineDownloadBtn.addEventListener("click", async () => {
 singleRefineBtn.addEventListener("click", async () => {
   refineMode = "erase";
   refineRestoreTo = "original";
+  refineTool = "brush";
+  refineZoom = REFINE_ZOOM_MIN;
+  refinePanMode = false;
+  refineTouchPointers.clear();
+  refinePinchStart = null;
+  refineTouchGestureConsumed = false;
+  stopRefinePan();
+  updateRefineZoomControls();
   refineBrushPercent = 10;
   refineStrokes = [];
   refineCurrentStroke = null;
   refineUndoDepth = 0;
   refineRedoDepth = 0;
+  retouchStrokes = [];
+  retouchCurrentStroke = null;
+  retouchMaskMode = "paint";
+  retouchBrushUnits = 10;
+  retouchFillMode = "transparent";
+  retouchSamplePoint = null;
+  retouchPickingSource = false;
+  retouchPreviewImage = null;
+  retouchPreviewRequestId++;
+  retouchPreviewReady = false;
+  retouchPreviewShown = false;
+  retouchPreviewing = false;
+  retouchDrawing = false;
   resetEdgeValues();
 
+  for (const el of refineToolRow.querySelectorAll(".bg-shadow-preset")) {
+    el.classList.toggle("active", el.dataset.tool === "brush");
+  }
+  refineBrushPanel.hidden = false;
+  refineRetouchPanel.hidden = true;
+  refineRetouchHint.hidden = true;
   refineBrushSizeInput.value = "10";
   refineBrushSizeLabel.textContent = "10%";
+  retouchBrushSizeInput.value = "10";
+  updateRetouchBrushLabel();
+  for (const el of retouchMaskModeRow.querySelectorAll(".bg-shadow-preset")) {
+    el.classList.toggle("active", el.dataset.maskMode === "paint");
+  }
+  for (const el of retouchFillRow.querySelectorAll(".bg-shadow-preset")) {
+    el.classList.toggle("active", el.dataset.fill === "transparent");
+  }
+  setRetouchStatus("Paint over the object; red shows the mask.");
   refineModeHint.textContent = "Paint over parts of the subject you want to remove.";
   refineRestoreToGroup.hidden = true;
   for (const el of refineModeRow.querySelectorAll(".bg-shadow-preset")) {
@@ -2637,7 +3189,13 @@ singleRefineBtn.addEventListener("click", async () => {
 
     refineCanvas.width = baseImg.naturalWidth;
     refineCanvas.height = baseImg.naturalHeight;
+    fitRefineCanvas();
+    retouchFillMode = imageHasMeaningfulTransparency(baseImg) ? "transparent" : "clone";
+    for (const el of retouchFillRow.querySelectorAll(".bg-shadow-preset")) {
+      el.classList.toggle("active", el.dataset.fill === retouchFillMode);
+    }
     redrawRefineCanvasBase();
+    updateRetouchControls();
   } catch (err) {
     setStatus(`Failed: ${err}`);
     refineOverlay.hidden = true;
@@ -2664,9 +3222,10 @@ function rememberBatchPaths(paths) {
 function updateBatchStartState() {
   if (!batchStartBtn) return;
   batchStartBtn.disabled = pendingBatchPaths === null || busy;
+  const label = t("Start batch");
   batchStartBtn.textContent = pendingBatchPaths
-    ? `Start batch (${pendingBatchPaths.length})`
-    : "Start batch";
+    ? `${label} (${pendingBatchPaths.length})`
+    : label;
 }
 
 batchPickFilesBtn.addEventListener("click", async () => {
@@ -3368,21 +3927,9 @@ async function init() {
 const I18N_RU = {
   "Tool": "Инструмент",
   "Brush": "Кисть",
-  "Remove object": "Убрать деталь",
-  "Circle the detail in red — a tag, a hanger, a speck of dirt. The app finds the whole object itself and removes it in one go.": "Обведите деталь красным — ярлык, вешалку, соринку. Программа сама найдёт объект целиком и уберёт его за один раз.",
-  "Accuracy": "Точность",
-  "High": "Высокая",
-  "Medium": "Средняя",
-  "Low": "Низкая",
-  "Lower it when the app grabs too little, raise it when it grabs too much.": "Понизьте, если программа захватывает мало; повысьте, если захватывает лишнее.",
-  "Catch stray pixels": "Захват краёв",
-  "Draw a red mark over the detail you want gone.": "Обведите красным деталь, которую нужно убрать.",
-  "Clear mark": "Стереть метку",
+  "Mask & remove": "Маска и удаление",
   "Remove": "Убрать",
-  "After removal": "После удаления",
   "Transparent": "Прозрачность",
-  "Fill in": "Затереть фоном",
-  "Transparent is right for a product cut-out. Fill in paints the gap over with the surrounding colour, for a detail that sits on the photo itself.": "«Прозрачность» — для вырезанного товара. «Затереть фоном» закрывает место цветом окружения, если деталь на самой фотографии.",
   "Object removed.": "Деталь убрана.",
   "Object removed": "Деталь убрана",
   "Settings": "Настройки",
@@ -3471,8 +4018,8 @@ const I18N_RU = {
   "Choose sample photo": "Выбрать фото для пробы",
   "Live preview": "Живой предпросмотр",
   "Updating...": "Обновление...",
-  "Start batch": "Запустить пакет",
-  "Start batch (": "Запустить пакет (",
+  "Start batch": "Начать пакетную обработку",
+  "Start batch (": "Начать пакетную обработку (",
   "Choose batch": "Выбрать пакет",
   "Presets": "Шаблоны",
   "Save as…": "Сохранить как…",
@@ -3573,8 +4120,6 @@ const I18N_RU = {
   "Apply or clear your brush strokes first to adjust the edge.": "Сначала примените или сотрите мазки кистью, потом настраивайте край.",
   "Apply or reset this adjustment before painting again.": "Сначала примените или сбросьте эту настройку, потом снова рисуйте.",
   "Paint over parts of the subject you want to bring back.": "Зарисуйте части объекта, которые нужно вернуть.",
-  "Found almost nothing — raise the accuracy slider a little.": "Найдено почти ничего — немного повысьте точность.",
-  "Nothing found under the mark — try a slightly bigger mark.": "Под меткой ничего не найдено — сделайте метку крупнее.",
   "Failed": "Ошибка",
   "Failed:": "Ошибка:",
   "Failed: ${err}": "Ошибка: ${err}",
@@ -3629,7 +4174,7 @@ const I18N_RU = {
   "Saved mask to ${outputPath}": "Маска сохранена в ${outputPath}",
   "Saved ZIP to ${zipPath}": "ZIP сохранён в ${zipPath}",
   "${label} - ${baseName(path)}": "${label} — ${baseName(path)}",
-  "${paths.length} photo(s) ready - press \"Start batch\".": "Фото готовы: ${paths.length} — нажмите «Запустить пакет».",
+  "${paths.length} photo(s) ready - press \"Start batch\".": "Фото готовы: ${paths.length} — нажмите «Начать пакетную обработку».",
   "Studio light": "Студия светлая",
   "Studio dark": "Студия тёмная",
   "Sky": "Небо",

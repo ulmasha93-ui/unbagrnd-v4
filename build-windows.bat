@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 echo === Building unbagrnd for Windows (x64) ===
 echo Checking Node.js and Rust...
 where npm >nul 2>&1 || (echo ERROR: Node.js is not installed. Download from https://nodejs.org/ & pause & exit /b 1)
@@ -14,5 +15,5 @@ if errorlevel 1 (echo Build failed! & pause & exit /b 1)
 
 echo.
 echo === Build complete! ===
-echo Installer files are in: src-tauri\target\release\bundle\
+echo Installer files are in: target\release\bundle\
 pause

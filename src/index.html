@@ -414,12 +414,22 @@
           </div>
         </div>
         <div class="bg-editor-body">
-          <div class="bg-editor-canvas-wrap">
-            <div class="bg-editor-canvas checkerboard" id="refine-canvas-stage">
-              <canvas id="refine-canvas"></canvas>
-              <svg id="refine-mark-overlay" class="refine-mark-overlay" hidden></svg>
-              <div id="refine-loading" class="bg-editor-loading" hidden>
-                <span class="spinner"></span>
+          <div class="refine-canvas-area">
+            <div class="refine-zoom-toolbar" role="group" aria-label="Image zoom and navigation">
+              <span class="refine-zoom-title">Zoom</span>
+              <button id="refine-zoom-out" class="btn-icon" type="button" title="Zoom out" aria-label="Zoom out" disabled>−</button>
+              <output id="refine-zoom-level" class="refine-zoom-level" aria-live="polite">Fit</output>
+              <button id="refine-zoom-in" class="btn-icon" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+              <button id="refine-zoom-fit" class="btn btn-secondary btn-sm" type="button" title="Fit image to view">Fit</button>
+              <span class="refine-zoom-hint">Scroll/pinch to zoom · Move to pan</span>
+              <button id="refine-pan-toggle" class="btn btn-secondary btn-sm refine-pan-toggle" type="button" title="Drag the image instead of painting" aria-pressed="false">Move</button>
+            </div>
+            <div id="refine-canvas-wrap" class="bg-editor-canvas-wrap refine-canvas-wrap">
+              <div id="refine-canvas-stage" class="bg-editor-canvas checkerboard refine-canvas-stage">
+                <canvas id="refine-canvas"></canvas>
+                <div id="refine-loading" class="bg-editor-loading" hidden>
+                  <span class="spinner"></span>
+                </div>
               </div>
             </div>
           </div>
@@ -430,13 +440,13 @@
               <span class="swatch-group-label">Tool</span>
               <div class="refine-tool-row" id="refine-tool-row">
                 <button type="button" class="bg-shadow-preset active" data-tool="brush">Brush</button>
-                <button type="button" class="bg-shadow-preset" data-tool="smart">Remove object</button>
+                <button type="button" class="bg-shadow-preset" data-tool="retouch">Mask &amp; remove</button>
               </div>
             </div>
 
-            <p class="bg-editor-hint refine-smart-hint" id="refine-smart-hint" hidden>
-              Circle the detail in red — a tag, a hanger, a speck of dirt. The app finds the whole
-              object itself and removes it in one go.
+            <p class="bg-editor-hint refine-retouch-hint" id="refine-retouch-hint" hidden>
+              Paint the unwanted part. Red is the exact removal mask; keep it off the clothes.
+              Preview the fill before you commit it.
             </p>
 
             <div id="refine-brush-panel">
@@ -480,52 +490,54 @@
             </div>
             </div>
 
-            <div id="refine-smart-panel" hidden>
-              <label class="bg-shadow-opacity">
-                Accuracy
-                <input type="range" id="smart-tolerance" min="5" max="90" value="72" />
-                <span id="smart-tolerance-label">High</span>
-              </label>
-              <p class="bg-editor-hint refine-tolerance-hint">
-                Lower it when the app grabs too little, raise it when it grabs too much.
-              </p>
-
-              <label class="bg-shadow-opacity">
-                Catch stray pixels
-                <input type="range" id="smart-grow" min="0" max="20" value="4" />
-                <span id="smart-grow-label">0.4%</span>
-              </label>
-
-              <div class="bg-editor-divider"></div>
-
-              <p class="bg-editor-hint" id="smart-status">
-                Draw a red mark over the detail you want gone.
-              </p>
-
-              <div class="refine-actions">
-                <button id="smart-clear-btn" class="btn btn-link" type="button">Clear mark</button>
-                <button id="smart-remove-btn" class="btn btn-primary" type="button" disabled>
-                  Remove
-                </button>
+            <div id="refine-retouch-panel" hidden>
+              <div class="swatch-group">
+                <span class="swatch-group-label">Selection</span>
+                <div class="refine-mode-row" id="retouch-mask-mode-row">
+                  <button type="button" class="bg-shadow-preset active" data-mask-mode="paint">Paint mask</button>
+                  <button type="button" class="bg-shadow-preset" data-mask-mode="erase">Erase mask</button>
+                </div>
               </div>
+
+              <label class="bg-shadow-opacity">
+                Brush diameter
+                <input type="range" id="retouch-brush-size" min="2" max="60" value="10" />
+                <span id="retouch-brush-size-label">1.0%</span>
+              </label>
+              <p class="bg-editor-hint retouch-small-hint">
+                Use a small brush at clothing edges. Erase mask fixes an accidental overlap.
+              </p>
 
               <div class="bg-editor-divider"></div>
 
               <div class="swatch-group">
-                <span class="swatch-group-label">After removal</span>
-                <div class="refine-mode-row" id="smart-fill-row">
-                  <button type="button" class="bg-shadow-preset active" data-fill="transparent">
-                    Transparent
-                  </button>
-                  <button type="button" class="bg-shadow-preset" data-fill="fill">
-                    Fill in
-                  </button>
+                <span class="swatch-group-label">Fill</span>
+                <div class="refine-mode-row" id="retouch-fill-row">
+                  <button type="button" class="bg-shadow-preset active" data-fill="transparent">Transparent</button>
+                  <button type="button" class="bg-shadow-preset" data-fill="clone">Clone sample</button>
                 </div>
               </div>
-              <p class="bg-editor-hint">
-                Transparent is right for a product cut-out. Fill in paints the gap over with the
-                surrounding colour, for a detail that sits on the photo itself.
+              <p class="bg-editor-hint" id="retouch-fill-hint">
+                Transparent removes only the selected pixels. Clone sample copies a nearby patch
+                using the offset from the mask center; work on one object at a time.
               </p>
+              <div class="retouch-source-row">
+                <button id="retouch-pick-source-btn" class="btn btn-secondary" type="button">Pick clone source</button>
+                <span id="retouch-source-label">No source selected</span>
+              </div>
+
+              <p class="bg-editor-hint retouch-status" id="retouch-status">
+                Paint over the object; red shows the mask.
+              </p>
+
+              <div class="refine-actions">
+                <button id="retouch-undo-stroke-btn" class="btn btn-link" type="button" disabled>Undo stroke</button>
+                <button id="retouch-clear-btn" class="btn btn-link" type="button" disabled>Clear mask</button>
+              </div>
+              <div class="refine-actions">
+                <button id="retouch-preview-btn" class="btn btn-secondary" type="button" disabled>Preview fill</button>
+                <button id="retouch-apply-btn" class="btn btn-primary" type="button" disabled>Remove</button>
+              </div>
             </div>
 
             <div class="bg-editor-divider"></div>

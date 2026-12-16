@@ -1377,12 +1377,92 @@ input[type="range"] {
 
 #refine-canvas {
   display: block;
-  max-width: 100%;
-  max-height: 68vh;
+  max-width: none;
+  max-height: none;
+  flex: 0 0 auto;
   cursor: crosshair;
   touch-action: none;
   position: relative;
   z-index: 1;
+}
+
+.refine-canvas-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.refine-zoom-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.refine-zoom-title {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+.refine-zoom-level {
+  min-width: 48px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.refine-zoom-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.refine-pan-toggle[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.refine-canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.refine-canvas-stage {
+  flex: 0 0 auto;
+  max-width: none;
+  margin: auto;
+}
+
+.refine-canvas-wrap.is-pan-mode #refine-canvas {
+  cursor: grab;
+}
+
+.refine-canvas-wrap.is-panning #refine-canvas {
+  cursor: grabbing;
+}
+
+@media (max-width: 560px) {
+  .refine-zoom-toolbar {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .refine-zoom-hint {
+    display: none;
+  }
 }
 
 .refine-mode-row {
@@ -1476,7 +1556,6 @@ input[type="range"] {
   /* With the sidebar stacked under it, the canvas gets what's left of the
      screen; keep it from being taller than that (it'd be clipped and need
      its own scrolling). */
-  #refine-canvas,
   .bg-editor-canvas img {
     max-height: calc(45vh - 110px);
   }
@@ -1991,55 +2070,55 @@ kbd {
   width: 100%;
 }
 
-/* Refine panel — smart object removal */
+/* Refine panel tools */
 .refine-tool-row {
   display: grid;
-  grid-template-columns: 0.8fr 1.2fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 12px;
 }
 
-.refine-smart-hint {
+.refine-tool-row .bg-shadow-preset {
+  min-height: 34px;
+  padding: 6px;
+  font-size: 11.5px;
+  line-height: 1.15;
+}
+
+.refine-retouch-hint {
   margin-bottom: 14px;
 }
 
-.refine-tolerance-hint {
+.retouch-small-hint {
   margin-top: -6px;
   margin-bottom: 12px;
   font-size: 11px;
 }
 
-/* The red mark lives on an overlay above the canvas, so it never has to be
-   baked into the image and can be cleared at any moment. */
-.refine-mark-overlay {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 2;
+.retouch-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
 }
 
-.refine-mark-overlay[hidden] {
-  display: none;
+#retouch-source-label {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
-.refine-mark-overlay path {
-  fill: none;
-  stroke: #ff2d55;
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  paint-order: stroke;
+.retouch-status {
+  min-height: 30px;
+  margin: 8px 0 12px;
 }
 
-#refine-canvas-stage.smart-mode {
-  cursor: cell;
-}
-
-/* Two-word labels ("Затереть фоном") need room to breathe in a 300px sidebar */
-#smart-fill-row .bg-shadow-preset {
-  padding: 7px 6px;
+#retouch-preview-btn,
+#retouch-apply-btn {
+  min-width: 0;
+  padding-left: 7px;
+  padding-right: 7px;
   font-size: 11.5px;
-  line-height: 1.15;
 }
