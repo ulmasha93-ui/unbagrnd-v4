@@ -2049,7 +2049,7 @@ function refineViewportCenterPoint() {
 
 function updateRefineZoomControls() {
   const atFit = refineZoom <= REFINE_ZOOM_MIN + 0.001;
-  refineZoomLevel.textContent = atFit ? "Fit" : `${Math.round(refineZoom * 100)}%`;
+  refineZoomLevel.textContent = atFit ? t("Fit") : `${Math.round(refineZoom * 100)}%`;
   refineZoomOutBtn.disabled = atFit;
   refineZoomInBtn.disabled = refineZoom >= REFINE_ZOOM_MAX - 0.001;
   refinePanToggleBtn.setAttribute("aria-pressed", String(refinePanMode));
@@ -2552,12 +2552,18 @@ async function runRetouchPreview() {
   }
 }
 
+function updateRefineToolButtons() {
+  for (const button of refineToolRow.querySelectorAll("[data-tool]")) {
+    const selected = button.dataset.tool === refineTool;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  }
+}
+
 function setRefineTool(tool) {
   if (refineLocked || (tool !== "brush" && tool !== "retouch")) return;
   refineTool = tool;
-  for (const el of refineToolRow.querySelectorAll(".bg-shadow-preset")) {
-    el.classList.toggle("active", el.dataset.tool === tool);
-  }
+  updateRefineToolButtons();
   refineBrushPanel.hidden = tool !== "brush";
   refineRetouchPanel.hidden = tool !== "retouch";
   refineRetouchHint.hidden = tool !== "retouch";
@@ -2575,7 +2581,7 @@ function setRefineTool(tool) {
 }
 
 refineToolRow.addEventListener("click", (event) => {
-  const btn = event.target.closest(".bg-shadow-preset");
+  const btn = event.target.closest("[data-tool]");
   if (!btn || btn.disabled) return;
   setRefineTool(btn.dataset.tool);
 });
@@ -3141,9 +3147,7 @@ singleRefineBtn.addEventListener("click", async () => {
   retouchDrawing = false;
   resetEdgeValues();
 
-  for (const el of refineToolRow.querySelectorAll(".bg-shadow-preset")) {
-    el.classList.toggle("active", el.dataset.tool === "brush");
-  }
+  updateRefineToolButtons();
   refineBrushPanel.hidden = false;
   refineRetouchPanel.hidden = true;
   refineRetouchHint.hidden = true;
@@ -3926,8 +3930,22 @@ async function init() {
 // ---------------------------------------------------------------------
 const I18N_RU = {
   "Tool": "Инструмент",
+  "Choose an editing tool": "Выберите инструмент",
+  "Two tools for different tasks.": "Два инструмента для разных задач.",
+  "Editing tools": "Инструменты редактирования",
+  "Adjust or restore the cutout": "Подправить или восстановить вырезку",
+  "Mark an unwanted area and remove it": "Отметить лишнюю область и удалить",
   "Brush": "Кисть",
   "Mask & remove": "Маска и удаление",
+  "Zoom": "Масштаб",
+  "Fit": "Вписать",
+  "Move image": "Перемещать фото",
+  "Image zoom and navigation": "Масштаб и перемещение изображения",
+  "Zoom out": "Уменьшить масштаб",
+  "Zoom in": "Увеличить масштаб",
+  "Fit image to view": "Вписать фото в область просмотра",
+  "Scroll/pinch to zoom · Click the hand and drag to pan": "Колесо/жест — масштаб · Нажмите ✋ и перетаскивайте",
+  "Click the hand, then drag the image to move it": "Нажмите на руку и перетаскивайте фото",
   "Remove": "Убрать",
   "Transparent": "Прозрачность",
   "Object removed.": "Деталь убрана.",
